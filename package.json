@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "esbuild island-app.js --bundle --minify --format=iife --outfile=island.bundle.js",
-    "start": "node serve.mjs"
+    "start": "node serve.mjs",
+    "submission": "npm run build && node make-submission.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

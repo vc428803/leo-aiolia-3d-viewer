@@ -4,15 +4,34 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export const SURFACE = 0.68;
 export const PLINTH = SURFACE + 0.22;
+const GRASS_RADIUS = .89;
 const TAU = Math.PI * 2;
 const WATER_Y = -0.16;
 
 const styles = {
-  low: { sea: 0x197c8e, deep: 0x18556e, cliff: 0x84634a, sand: 0xeac68e, sky: [0xffbc85, 0x9ed2de, 0x172843] },
-  neon: { sea: 0x3460be, deep: 0x232059, cliff: 0x4e3c80, sand: 0xe47af1, sky: [0xdb708e, 0x848edf, 0x1d133a] },
-  pastel: { sea: 0x69aeb7, deep: 0x5b93ad, cliff: 0xb68786, sand: 0xf9d9b9, sky: [0xf3b8b2, 0xc7e4ed, 0x655685] },
+  low: { sea: 0x197c8e, deep: 0x18556e, cliff: 0x84634a, sand: 0xeac68e, fill: 0xffedcc, ground: 0x6d8b97, environment: 1, sun: 1, sky: [0xffbc85, 0x9ed2de, 0x172843] },
+  neon: { sea: 0x3460be, deep: 0x232059, cliff: 0x4e3c80, sand: 0xe47af1, fill: 0xd4b5ff, ground: 0x6788d6, environment: .74, sun: .68, sky: [0xdb708e, 0x848edf, 0x1d133a] },
+  pastel: { sea: 0x69aeb7, deep: 0x5b93ad, cliff: 0xb68786, sand: 0xf9d9b9, fill: 0xffdef3, ground: 0x9cb1d4, environment: 1.13, sun: .77, sky: [0xf3b8b2, 0xc7e4ed, 0x655685] },
 };
 const hours = { dawn: 0, day: 1, night: 2 };
+const shoreNormals = Array.from({ length: 6 }, (_, i) => {
+  const angle = Math.PI / 6 + i * TAU / 6;
+  return new T.Vector2(Math.sin(angle), Math.cos(angle));
+});
+
+export function fitDecoration(item, radius) {
+  const footprint = { tree: .16, flower: .29, rock: .61 }[item.type];
+  const apothem = radius * GRASS_RADIUS * Math.cos(Math.PI / 6);
+  item.size = Math.min(item.size, Math.floor((apothem - .03) / footprint * 100) / 100);
+  const limit = apothem - footprint * item.size - .03;
+  const end = new T.Vector2(item.x, item.z);
+  const outer = Math.max(...shoreNormals.map(normal => normal.dot(end)));
+  if (outer > limit) {
+    end.multiplyScalar(limit / outer);
+    item.x = Number(end.x.toFixed(2));
+    item.z = Number(end.y.toFixed(2));
+  }
+}
 
 function mesh(parent, geometry, color, options) {
   const object = new T.Mesh(geometry, new T.MeshStandardMaterial({ color, roughness: 0.79, ...options }));
@@ -56,7 +75,7 @@ function terrainArt(root, item, palette) {
   const body = cylinder(root, radius * 0.99, radius * 0.82, 1.3, palette.cliff, 0, -0.22, 0);
   body.material.flatShading = true;
   cylinder(root, radius, radius * 0.98, 0.24, palette.sand, 0, 0.36, 0);
-  const grass = cylinder(root, radius * 0.89, radius * 0.98, 0.20, color, 0, SURFACE - 0.10, 0, 6, { emissiveIntensity: 0 });
+  const grass = cylinder(root, radius * GRASS_RADIUS, radius * 0.98, 0.20, color, 0, SURFACE - 0.10, 0, 6, { emissiveIntensity: 0 });
   // The thin soil ring joins the grass and sand layers.
   cylinder(root, radius * 0.98, radius * 0.98, 0.1, color, 0, 0.53, 0);
   for (let i = 0; i < 18; i++) {
@@ -70,6 +89,18 @@ function terrainArt(root, item, palette) {
   shoreline.rotation.z = Math.PI / 6;
   shoreline.position.y = WATER_Y + .11;
   root.add(shoreline);
+  if (item.neon) {
+    cylinder(root, radius * .992, radius * .992, .055, 0x602c9d, 0, .42, 0, 6,
+      { emissive: 0xc875ff, emissiveIntensity: 1.3, roughness: .4 });
+    for (const [x, shade] of [[-1, 0xf479ff], [1, 0x72ddff]]) {
+      const light = new T.PointLight(shade, 11, radius * 1.8, 2);
+      light.position.set(radius * x * .63, 1.38, .6);
+      root.add(light);
+      const lamp = cylinder(root, .055, .075, .34, shade, light.position.x, SURFACE + .17, .6, 8,
+        { emissive: shade, emissiveIntensity: 1.7 });
+      lamp.castShadow = false;
+    }
+  }
   return grass.material;
 }
 
@@ -261,13 +292,72 @@ function makeBird(scene) {
   return { bird, wings };
 }
 
-function edgeDistance(radius, angle) {
-  const offset = ((angle + Math.PI / 6) % (Math.PI / 3) + Math.PI / 3) % (Math.PI / 3) - Math.PI / 6;
-  return radius * Math.cos(Math.PI / 6) / Math.cos(offset);
+function edgeDistance(radius, direction, offset) {
+  const apothem = radius * Math.cos(Math.PI / 6);
+  return Math.min(...shoreNormals.map(normal => {
+    const alignment = normal.dot(direction);
+    return alignment > 1e-6 ? (apothem - normal.dot(offset)) / alignment : Infinity;
+  }));
+}
+
+function shoreSpan(from, to, radiusScale, offset) {
+  const start = new T.Vector2(from.x, from.z);
+  const end = new T.Vector2(to.x, to.z);
+  const direction = end.clone().sub(start).normalize();
+  const lateral = new T.Vector2(direction.y, -direction.x).multiplyScalar(offset);
+  const departure = edgeDistance(from.radius * radiusScale, direction, lateral);
+  const arrival = edgeDistance(to.radius * radiusScale, direction.clone().negate(), lateral);
+  const a = start.add(lateral).addScaledVector(direction, departure);
+  const b = end.add(lateral).addScaledVector(direction, -arrival);
+  return { a, b, gap: b.clone().sub(a).dot(direction), direction };
+}
+
+function bridgeDeck(parent, sides) {
+  const [left, right] = sides;
+  const positions = [];
+  const indices = [];
+  const colors = [];
+  const steps = Math.max(2, Math.ceil(Math.max(left.gap, right.gap) / .32));
+  const tones = [new T.Color(0xb38459), new T.Color(0xc7955d)];
+  for (let i = 0; i < steps; i++) {
+    const start = i / steps;
+    const finish = (i + 1) / steps;
+    const corners = [left.a.clone().lerp(left.b, start), right.a.clone().lerp(right.b, start),
+      right.a.clone().lerp(right.b, finish), left.a.clone().lerp(left.b, finish)];
+    const first = positions.length / 3;
+    for (const height of [SURFACE, SURFACE - .10]) {
+      for (const corner of corners) {
+        positions.push(corner.x, height, corner.y);
+        colors.push(...tones[i % 2].toArray());
+      }
+    }
+    const faces = [0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5];
+    indices.push(...faces.map(index => index + first));
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  const deck = geometry.toNonIndexed();
+  geometry.dispose();
+  deck.computeVertexNormals();
+  mesh(parent, deck, 0xffffff, { vertexColors: true, side: T.DoubleSide });
+  for (const { a, b } of sides) {
+    const length = a.distanceTo(b);
+    const rail = box(parent, .06, .05, length, 0xe4b97b, (a.x + b.x) / 2, SURFACE + .24, (a.y + b.y) / 2);
+    rail.rotation.y = Math.atan2(b.x - a.x, b.y - a.y);
+    const posts = Math.ceil(length);
+    for (let i = 0; i <= posts; i++) {
+      const p = a.clone().lerp(b, (i + .09) / (posts + .18));
+      box(parent, .075, .23, .075, 0x956d4e, p.x, SURFACE + .115, p.y);
+    }
+  }
 }
 
 export class IslandWorld {
-  constructor(canvasHost) {
+  constructor(canvasHost, stage = 12) {
+    this.stage = stage;
     this.scene = new T.Scene();
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
@@ -316,13 +406,14 @@ export class IslandWorld {
       new T.LineBasicMaterial({ color: 0xc7e8f9, transparent: true, opacity: .55, depthWrite: false }));
     this.rain.frustumCulled = false;
     this.effects.add(this.fireflies, this.snow, this.rain);
-    this.birds = Array.from({ length: 6 }, () => makeBird(this.scene));
+    this.birds = Array.from({ length: stage >= 3 ? 6 : 0 }, () => makeBird(this.scene));
     this.player = boat(this.effects);
     this.player.visible = false;
     this.wake = particles(40, 0xffffff, .23, glow);
     this.effects.add(this.wake);
     this.wake.visible = false;
     this.islands = new Map();
+    this.routeIssues = new Map();
   }
 
   async loadHero(url) {
@@ -346,6 +437,7 @@ export class IslandWorld {
     disposeGroup(this.islandLayer);
     disposeGroup(this.routeLayer);
     this.islands.clear();
+    this.routeIssues.clear();
     this.floaters = [];
     this.transports = [];
     for (const island of state.islands) {
@@ -353,7 +445,7 @@ export class IslandWorld {
       group.position.set(island.x, 0, island.z);
       group.userData.islandId = island.id;
       this.islandLayer.add(group);
-      const top = terrainArt(group, island, palette);
+      const top = terrainArt(group, { ...island, neon: state.world.style === 'neon' }, palette);
       const building = architecture(group, island.building);
       for (const decoration of island.decor) garden(group, decoration, state.world.style);
       if (island.hero) {
@@ -392,38 +484,25 @@ export class IslandWorld {
   addRoute(item) {
     const from = this.islands.get(item.from)?.island;
     const to = this.islands.get(item.to)?.island;
-    if (!from || !to) return;
-    const direction = new T.Vector3(to.x - from.x, 0, to.z - from.z);
-    const distance = direction.length();
-    if (distance < .01) return;
-    direction.divideScalar(distance);
-    const angle = Math.atan2(direction.x, direction.z);
-    const fromEdge = edgeDistance(from.radius, angle - Math.PI / 6);
-    const toEdge = edgeDistance(to.radius, angle + Math.PI - Math.PI / 6);
-    const gap = distance - fromEdge - toEdge;
-    if (gap <= .12) return;
-    const start = new T.Vector3(from.x, SURFACE, from.z).addScaledVector(direction, fromEdge);
-    const end = new T.Vector3(to.x, SURFACE, to.z).addScaledVector(direction, -toEdge);
-    if (item.type === 'bridge') {
-      const bridge = new T.Group();
-      this.routeLayer.add(bridge);
-      bridge.position.copy(start).lerp(end, .5);
-      bridge.rotation.y = angle;
-      const steps = Math.max(2, Math.ceil(gap / .32));
-      for (let i = 0; i < steps; i++) {
-        const z = ((i + .5) / steps - .5) * gap;
-        box(bridge, .84, .11, gap / steps * .92, i % 2 ? 0xb38459 : 0xc7955d, 0, -.03, z);
-      }
-      for (const x of [-.40, .40]) {
-        box(bridge, .06, .06, gap, 0xe4b97b, x, .24, 0);
-        for (let i = 0; i <= Math.max(2, Math.ceil(gap)); i++) {
-          box(bridge, .08, .29, .08, 0x956d4e, x, .12, (i / Math.max(2, Math.ceil(gap)) - .5) * (gap - .08));
-        }
-      }
-    } else {
-      const flying = item.type === 'air';
-      this.transports.push({ start, end, angle, flying, object: boat(this.routeLayer, flying) });
+    if (!from || !to) {
+      this.routeIssues.set(item.id, '請選擇兩座有效的島嶼。');
+      return;
     }
+    const water = shoreSpan(from, to, 1, 0);
+    if (!Number.isFinite(water.gap) || water.gap < (item.type === 'bridge' ? .18 : 1.05)) {
+      this.routeIssues.set(item.id, '兩島距離不足，請拉開島嶼後再建立連線。');
+      return;
+    }
+    if (item.type === 'bridge') {
+      const halfWidth = .39;
+      bridgeDeck(this.routeLayer, [-halfWidth, halfWidth].map(offset => shoreSpan(from, to, GRASS_RADIUS, offset)));
+      return;
+    }
+    const start = new T.Vector3(water.a.x, SURFACE, water.a.y);
+    const end = new T.Vector3(water.b.x, SURFACE, water.b.y);
+    const angle = Math.atan2(water.direction.x, water.direction.y);
+    const flying = item.type === 'air';
+    this.transports.push({ start, end, angle, flying, object: boat(this.routeLayer, flying) });
   }
 
   updateLighting() {
@@ -436,23 +515,26 @@ export class IslandWorld {
     this.scene.background = sky;
     this.fog.color.copy(sky);
     this.fog.density = weather === 'fog' ? .055 : storm ? .027 : .014;
+    this.ambient.color.setHex(palette.fill);
+    this.ambient.groundColor.setHex(palette.ground);
     this.ambient.intensity = night ? .52 : storm ? 1.45 : 1.76;
-    this.sun.intensity = night ? 1.05 : storm ? .65 : 2.45;
+    this.sun.intensity = (night ? 1.05 : storm ? .65 : 2.45) * palette.sun;
     this.sun.color.set(night ? 0x95b6ff : time === 'dawn' ? 0xffc895 : 0xfff1d6);
     this.sun.position.set(time === 'dawn' ? -14 : -7, time === 'day' ? 19 : 8, 10);
-    this.scene.environmentIntensity = night ? .32 : .76;
+    this.scene.environmentIntensity = (night ? .32 : .76) * palette.environment;
     const sea = this.seaMaterial.uniforms;
     sea.deep.value.set(palette.deep).multiplyScalar(night ? .37 : .90);
     sea.teal.value.set(palette.sea).multiplyScalar(night ? .45 : 1.05);
     sea.fogColor.value.copy(sky);
     sea.haze.value = this.fog.density;
-    this.fireflies.visible = night;
+    const nightEffects = night && this.stage >= 8;
+    this.fireflies.visible = nightEffects;
     this.rain.visible = weather === 'rain';
     this.snow.visible = weather === 'snow';
     for (const entry of this.islands.values()) {
       if (!entry.building) continue;
-      entry.building.windows.forEach(material => { material.emissiveIntensity = night ? 3.1 : 0; });
-      if (entry.building.beam) entry.building.beam.visible = night;
+      entry.building.windows.forEach(material => { material.emissiveIntensity = nightEffects ? 3.1 : 0; });
+      if (entry.building.beam) entry.building.beam.visible = nightEffects;
     }
   }
 
