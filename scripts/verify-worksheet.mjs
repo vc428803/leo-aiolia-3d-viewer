@@ -216,9 +216,17 @@ try {
     }
 
     async function load(url) {
+      await call('Page.bringToFront');
       const result = await call('Page.navigate', { url });
       assert.ok(!result.errorText, result.errorText);
-      await until('rendered textured character and terrain', () => run('Boolean(audit.scene && document.querySelector("canvas")?.dataset.hero === "ready" && document.querySelector("canvas")?.dataset.terrain === "ready")'), 35000);
+      await until('rendered textured character and terrain', async () => {
+        const state = await run(`({
+          rendered: Boolean(window.audit?.scene), visibility: document.visibilityState,
+          hero: document.querySelector("canvas")?.dataset.hero, terrain: document.querySelector("canvas")?.dataset.terrain,
+        })`);
+        assert.notEqual(state.terrain, 'fallback', 'A terrain GLB failed to load at ' + url);
+        return state.rendered && state.hero === 'ready' && state.terrain === 'ready';
+      }, 35000);
     }
 
     async function screenshot(name) {
