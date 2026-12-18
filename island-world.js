@@ -113,19 +113,21 @@ function terrainArt(root, item, palette) {
   shoreline.rotation.z = Math.PI / 6;
   shoreline.position.y = WATER_Y + .11;
   root.add(shoreline);
-  if (item.neon) {
-    cylinder(root, radius * .992, radius * .992, .055, 0x602c9d, 0, .42, 0, 6,
-      { emissive: 0xc875ff, emissiveIntensity: 1.3, roughness: .4 });
-    for (const [x, shade] of [[-1, 0xf479ff], [1, 0x72ddff]]) {
-      const light = new T.PointLight(shade, 11, radius * 1.8, 2);
-      light.position.set(radius * x * .63, 1.38, .6);
-      root.add(light);
-      const lamp = cylinder(root, .055, .075, .34, shade, light.position.x, SURFACE + .17, .6, 8,
-        { emissive: shade, emissiveIntensity: 1.7 });
-      lamp.castShadow = false;
-    }
-  }
+  if (item.neon) neonShore(root, radius);
   return grass.material;
+}
+
+function neonShore(root, radius, ring = true) {
+  if (ring) cylinder(root, radius * .992, radius * .992, .055, 0x602c9d, 0, .42, 0, 6,
+    { emissive: 0xc875ff, emissiveIntensity: 1.3, roughness: .4 });
+  for (const [x, shade] of [[-1, 0xf479ff], [1, 0x72ddff]]) {
+    const light = new T.PointLight(shade, 11, radius * 1.8, 2);
+    light.position.set(radius * x * .63, 1.38, .6);
+    root.add(light);
+    const lamp = cylinder(root, .055, .075, .34, shade, light.position.x, SURFACE + .17, .6, 8,
+      { emissive: shade, emissiveIntensity: 1.7 });
+    lamp.castShadow = false;
+  }
 }
 
 function garden(parent, item, shade) {
@@ -162,6 +164,7 @@ function architecture(root, config) {
   const { type, x, z, size, angle, color } = config;
   if (type === 'none') return null;
   const group = new T.Group();
+  group.userData.building = type;
   group.position.set(x, SURFACE, z);
   group.rotation.y = angle * Math.PI / 180;
   group.scale.setScalar(size);
@@ -238,8 +241,8 @@ function disposeGroup(group) {
   group.traverse(object => {
     if (object.isMesh || object.isPoints) {
       if (object.isInstancedMesh) object.dispose();
-      object.geometry.dispose();
-      ownedMaterials.add(object.material);
+      if (!object.userData.sharedGeometry) object.geometry.dispose();
+      if (!object.userData.sharedMaterial) ownedMaterials.add(object.material);
     }
   });
   ownedMaterials.forEach(material => material.dispose());
@@ -402,6 +405,52 @@ function bridgeDeck(parent, sides) {
   instances(parent, new T.BoxGeometry(.075, .23, .075), placements);
 }
 
+function terrainTemplate(kind, scene) {
+  const bounds = new T.Box3().setFromObject(scene, true);
+  const size = bounds.getSize(new T.Vector3());
+  const center = bounds.getCenter(new T.Vector3());
+  const ray = new T.Raycaster(new T.Vector3(center.x, bounds.max.y + 1, center.z), new T.Vector3(0, -1, 0));
+  const deck = ray.intersectObject(scene, true)[0]?.point.y ?? bounds.max.y;
+  scene.position.sub(new T.Vector3(center.x, deck, center.z));
+  scene.traverse(part => {
+    if (!part.isMesh) return;
+    part.userData.sharedGeometry = true;
+    part.userData.sharedMaterial = kind === 'bridge';
+    part.castShadow = part.receiveShadow = true;
+  });
+  const root = new T.Group();
+  root.userData.terrain = kind;
+  root.add(scene);
+  return { root, size };
+}
+
+function islandDeckEdge(entry, direction, halfWidth) {
+  const { island, group, terrain } = entry;
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+  const edge = new T.Vector2(island.x, island.z);
+  terrain.updateWorldMatrix(true, true);
+  const lifts = [];
+  const reach = [-halfWidth, 0, halfWidth].map(offset => {
+    const origin = edge.clone().addScaledVector(new T.Vector2(-direction.y, direction.x), offset);
+    const heightAt = distance => {
+      ray.ray.origin.set(origin.x + direction.x * distance, group.position.y + 4, origin.y + direction.y * distance);
+      return (ray.intersectObject(terrain, true)[0]?.point.y ?? -Infinity) - group.position.y;
+    };
+    let inside = 0;
+    let outside = island.radius * 1.6;
+    for (let i = 0; i < 10; i++) {
+      const midpoint = (inside + outside) / 2;
+      if (heightAt(midpoint) > SURFACE - .17) inside = midpoint;
+      else outside = midpoint;
+    }
+    return { inside, heightAt };
+  });
+  const joint = Math.max(0, Math.min(...reach.map(side => side.inside)) - .22);
+  for (const side of reach) lifts.push(side.heightAt(joint));
+  const top = T.MathUtils.clamp(Math.min(...lifts), SURFACE - .17, SURFACE + .12);
+  return { point: edge.addScaledVector(direction, joint), top };
+}
+
 export class IslandWorld {
   constructor(canvasHost, stage = 12) {
     this.stage = stage;
@@ -491,11 +540,40 @@ export class IslandWorld {
     return new T.Box3().setFromObject(this.heroRoot, true).min.y;
   }
 
+  async loadTerrain(files) {
+    const loader = new GLTFLoader();
+    this.terrain = Object.fromEntries(await Promise.all(files.map(async ([kind, bytes]) => [
+      kind, terrainTemplate(kind, (await loader.parseAsync(bytes, '')).scene),
+    ])));
+    this.routeDesign = null;
+    this.rebuild(this.state);
+  }
+
   buildIsland(island, style, design) {
     const group = new T.Group();
     group.userData.islandId = island.id;
     this.islandLayer.add(group);
-    const top = terrainArt(group, { ...island, neon: style === 'neon' }, styles[style]);
+    const template = this.terrain?.[island.terrain];
+    const terrain = template?.root.clone();
+    const tops = [];
+    if (terrain) {
+      const { size } = template;
+      const footprint = 2 * island.radius / Math.max(size.x, size.z);
+      terrain.scale.set(footprint, 1.12 / size.y, footprint);
+      terrain.position.y = SURFACE;
+      terrain.traverse(part => {
+        if (!part.isMesh) return;
+        part.material = part.material.clone();
+        part.material.color.lerp(new T.Color(island.color), style === 'low' ? .27 : .45);
+        part.material.emissive.setHex(0xf5bb66);
+        part.material.emissiveIntensity = 0;
+        tops.push(part.material);
+      });
+      group.add(terrain);
+      if (style === 'neon' && (island.hero || island.building.type !== 'none')) neonShore(group, island.radius, false);
+    } else {
+      tops.push(terrainArt(group, { ...island, neon: style === 'neon' }, styles[style]));
+    }
     const building = architecture(group, island.building);
     for (const decoration of island.decor) garden(group, decoration, style);
     if (island.hero) {
@@ -511,7 +589,7 @@ export class IslandWorld {
       }
       group.add(this.heroRoot);
     }
-    return { group, top, building, design, shadowY: 0 };
+    return { group, tops, terrain, building, design, shadowY: 0 };
   }
 
   removeIsland(group) {
@@ -526,7 +604,7 @@ export class IslandWorld {
     const { style } = state.world;
     const current = new Map();
     for (const island of state.islands) {
-      const design = JSON.stringify([style, island.radius, island.color, island.hero, island.building, island.decor]);
+      const design = JSON.stringify([!!this.terrain, style, island.terrain, island.radius, island.color, island.hero, island.building, island.decor]);
       let entry = this.islands.get(island.id);
       if (!entry || entry.design !== design) {
         if (entry) this.removeIsland(entry.group);
@@ -563,6 +641,7 @@ export class IslandWorld {
     this.routeIssues.clear();
     this.floaters = [];
     this.transports = [];
+    this.bridges = [];
     for (const item of state.floats) {
       const group = new T.Group();
       this.routeLayer.add(group);
@@ -594,7 +673,27 @@ export class IslandWorld {
     }
     if (item.type === 'bridge') {
       const halfWidth = .39;
-      bridgeDeck(this.routeLayer, [-halfWidth, halfWidth].map(offset => shoreSpan(from, to, GRASS_RADIUS, offset)));
+      const departure = this.islands.get(item.from);
+      const arrival = this.islands.get(item.to);
+      const template = this.terrain?.bridge;
+      if (template && departure.terrain && arrival.terrain) {
+        const a = islandDeckEdge(departure, water.direction, halfWidth);
+        const b = islandDeckEdge(arrival, water.direction.clone().negate(), halfWidth);
+        const length = b.point.distanceTo(a.point);
+        const model = template.root.clone();
+        model.userData.routeId = item.id;
+        model.scale.set(length / template.size.x, .29 / template.size.y, halfWidth * 2 / template.size.z);
+        const span = new T.Group();
+        span.matrixAutoUpdate = false;
+        span.add(model);
+        const position = new T.Vector2().addVectors(a.point, b.point).multiplyScalar(.5);
+        this.routeLayer.add(span);
+        const bridge = { span, position, direction: water.direction, length, a, b, departure, arrival };
+        this.bridges.push(bridge);
+        this.updateBridge(bridge);
+      } else {
+        bridgeDeck(this.routeLayer, [-halfWidth, halfWidth].map(offset => shoreSpan(from, to, GRASS_RADIUS, offset)));
+      }
       return;
     }
     const start = new T.Vector3(water.a.x, SURFACE, water.a.y);
@@ -602,6 +701,23 @@ export class IslandWorld {
     const angle = Math.atan2(water.direction.x, water.direction.y);
     const flying = item.type === 'air';
     this.transports.push({ start, end, angle, flying, object: boat(this.routeLayer, flying) });
+  }
+
+  updateBridge(bridge) {
+    const { span, position, direction, length, a, b, departure, arrival } = bridge;
+    const start = a.top + departure.group.position.y;
+    const end = b.top + arrival.group.position.y;
+    if (start === bridge.start && end === bridge.end) return;
+    bridge.start = start;
+    bridge.end = end;
+    // Incline the deck with the islands' hover lift while its footprint stays fixed.
+    span.matrix.set(
+      direction.x, 0, -direction.y, position.x,
+      (end - start) / length, 1, 0, (start + end) / 2,
+      direction.y, 0, direction.x, position.y,
+      0, 0, 0, 1,
+    );
+    span.matrixWorldNeedsUpdate = true;
   }
 
   updateLighting() {
@@ -613,7 +729,7 @@ export class IslandWorld {
     if (storm) sky.lerp(new T.Color(0x677f91), .57);
     this.scene.background = sky;
     this.fog.color.copy(sky);
-    this.fog.density = weather === 'fog' ? .055 : storm ? .027 : .014;
+    this.fog.density = weather === 'fog' ? .055 : storm ? .027 : this.terrain ? .009 : .014;
     this.ambient.color.setHex(palette.fill);
     this.ambient.groundColor.setHex(palette.ground);
     this.ambient.intensity = night ? .52 : storm ? 1.45 : 1.76;
@@ -657,7 +773,7 @@ export class IslandWorld {
     this.sea.position.z = Math.round(camera.position.z / 12) * 12;
     const entries = this.islandEntries;
     for (const entry of entries) {
-      const { group, top, building, island } = entry;
+      const { group, tops, building, island } = entry;
       const active = island.id === hovered;
       const height = active ? .21 : 0;
       const y = T.MathUtils.damp(group.position.y, height, 9, dt);
@@ -666,9 +782,10 @@ export class IslandWorld {
         entry.shadowY = group.position.y;
         this.renderer.shadowMap.needsUpdate = true;
       }
-      top.emissiveIntensity = T.MathUtils.damp(top.emissiveIntensity, active ? .39 : 0, 9, dt);
+      for (const top of tops) top.emissiveIntensity = T.MathUtils.damp(top.emissiveIntensity, active ? .39 : 0, 9, dt);
       if (building?.beam) building.beam.rotation.y = time * .72 + island.x;
     }
+    for (const bridge of this.bridges) this.updateBridge(bridge);
     for (const floater of this.floaters) {
       floater.position.y = this.waterAt(floater.position.x, floater.position.z, time);
       floater.rotation.z = Math.sin(time * waveSpeed * 1.6 + floater.position.x) * .13;

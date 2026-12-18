@@ -218,7 +218,7 @@ try {
     async function load(url) {
       const result = await call('Page.navigate', { url });
       assert.ok(!result.errorText, result.errorText);
-      await until('rendered textured character', () => run('Boolean(audit.scene && document.querySelector("canvas")?.dataset.hero === "ready")'), 35000);
+      await until('rendered textured character and terrain', () => run('Boolean(audit.scene && document.querySelector("canvas")?.dataset.hero === "ready" && document.querySelector("canvas")?.dataset.terrain === "ready")'), 35000);
     }
 
     async function screenshot(name) {
@@ -301,6 +301,7 @@ try {
         continue;
       }
       await page.load(url);
+      const islandCount = await run('document.querySelectorAll(".map-dot").length');
       const startsWithGuide = await run('!document.querySelector("#guide").hidden');
       if (startsWithGuide) await click('#guide-close');
       await check(1, onboardingCase, async () => {
@@ -381,11 +382,16 @@ try {
         }
       });
       if (await run('!document.querySelector("#onboarding").hidden')) await click('#onboarding-dismiss');
-      await check(1, 'Ocean, six-sided island, textured hero, orbit and wheel zoom', async () => {
+      await check(1, 'Ocean, Meshy island and bridges, textured hero, orbit and wheel zoom', async () => {
         assert.equal(await run('document.querySelector("#editor").hidden'), true);
         assert.equal(await run('typeof helpers.sea().material.uniforms.time.value'), 'number');
-        assert.equal(await run('helpers.group("leo").children[0].geometry.parameters.radialSegments'), 6);
+        assert.equal(islandCount, 8);
+        assert.equal(await run('helpers.find(n=>n.userData.terrain==="main").length'), 1);
+        assert.equal(await run('helpers.find(n=>n.userData.terrain==="satellite").length'), 7);
+        assert.equal(await run('helpers.find(n=>n.userData.terrain==="bridge").length'), 7);
+        assert.equal(await run('new Set(helpers.find(n=>n.userData.sharedGeometry).map(n=>n.geometry.uuid)).size'), 3);
         assert.equal(await run('document.querySelector("canvas").dataset.footHeight'), await run('document.querySelector("canvas").dataset.platformHeight'));
+        await page.screenshot(mode+'-archipelago');
         const before = await run('audit.camera.position.toArray()');
         await cursor('mousePressed', 645, 360, { button: 'left', clickCount: 1 });
         await cursor('mouseMoved', 730, 371, { buttons: 1 });
@@ -490,22 +496,19 @@ try {
         await press('+礁石'); await set('X 位置',17); await set('Z 位置',-7);
         assert.equal(await run('helpers.find(n=>n.isGroup && n.position.x===17 && n.position.z===-7).length'),1);
       });
-      await check(5, 'Bridge top touches both hex shores; boat and airship travel', async () => {
+      await check(5, 'Stone bridge reaches both island decks; boat and airship travel', async () => {
         await set('通行方式','bridge');
         assert.equal(await warning(),undefined);
         const joints = await run(`(() => {
-          const d=helpers.find(n=>n.isMesh && n.geometry.attributes.color)[0].geometry.attributes.position;
-          return [[0,0,4.7],[9.4,-4.4,2.9]].map(([x,z,r])=>{
-            let matched=0;
-            for(let i=0;i<d.count;i++){
-              if(Math.abs(d.getY(i)-.68)>1e-6)continue;
-              const edge=Math.max(...Array.from({length:6},(_,n)=>{const a=Math.PI/6+n*Math.PI/3;return (d.getX(i)-x)*Math.sin(a)+(d.getZ(i)-z)*Math.cos(a)}));
-              if(Math.abs(edge-r*.89*Math.cos(Math.PI/6))<1e-5)matched++;
-            }
-            return matched;
+          const span=helpers.find(n=>n.userData.routeId==="ferry")[0];
+          const [start,end]=[-1,1].map(sign=>span.localToWorld(span.position.clone().set(sign*.999512/2,0,0)));
+          return [["leo",start,4.7],["beacon",end,2.9]].map(([id,point,radius])=>{
+            const center=helpers.group(id).position;
+            return Math.hypot(point.x-center.x,point.z-center.z)<radius
+              && Math.abs(point.y-center.y-.68)<.18;
           });
         })()`);
-        assert.ok(joints.every(count=>count>=2));
+        assert.deepEqual(joints,[true,true]);
         await page.screenshot(mode+'-bridge');
         for (const mode of ['boat','air']) {
           await set('通行方式',mode);
@@ -526,7 +529,7 @@ try {
         assert.equal(await run('document.querySelector("#editor").hidden'),true);
         const [x,y] = await run('helpers.worldXY(.2,.68,2.95)');
         await cursor('mouseMoved',x,y);
-        await until('hover rises and glows', () => run('helpers.group("leo").position.y>.07 && helpers.group("leo").children[2].material.emissiveIntensity>.12'));
+        await until('hover rises and glows', () => run('helpers.group("leo").position.y>.07 && helpers.find(n=>n.userData.sharedGeometry && n.material.emissiveIntensity>.12).length>0'));
         await cursor('mousePressed',x,y,{button:'left',clickCount:1});
         await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
         await until('info card', () => run('!document.querySelector("#info").hidden && document.querySelector("#info-title").textContent==="獅子宮"'));
@@ -672,7 +675,8 @@ try {
 
       await check(8, 'World-space camera-facing sprite, warm window, fireflies and rotating beam', async () => {
         const sprites = await run('helpers.find(n=>n.isSprite).map(n=>[n.name,n.material.sizeAttenuation])');
-        assert.deepEqual(sprites.map(entry=>entry[1]),[false,false,false]);
+        assert.equal(sprites.length,islandCount+1);
+        assert.ok(sprites.every(entry=>entry[1]===false));
         assert.ok(sprites.some(entry=>entry[0]==='獅子宮'));
         await set('時間','night');
         assert.equal(await run('helpers.points(85).visible'),true);
@@ -686,13 +690,13 @@ try {
 
       await check(9, 'Mini-map points and heading; jump to island and automatic tour', async () => {
         await visit();
-        assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
+        assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
         assert.equal(await run('document.querySelector("#bearing").style.transform.includes("rotate")'),true);
         await click('.map-dot[aria-label="驗收島"]');
         assert.equal(await run('document.querySelector("#info-title").textContent'),'驗收島');
         assert.equal(await run('document.querySelector("#info-link").href'),'https://example.org/island');
         await click('#tour');
-        for (const title of ['獅子宮','晨星燈塔','驗收島']) await until('tour to '+title, () => run('document.querySelector("#info-title").textContent==='+JSON.stringify(title)),13000);
+        for (const title of ['獅子宮','晨星燈塔','東方石台']) await until('tour to '+title, () => run('document.querySelector("#info-title").textContent==='+JSON.stringify(title)),13000);
         await click('#tour');
       });
 
@@ -734,10 +738,10 @@ try {
         const r = z / 5.4, q = x / (3.6*Math.sqrt(3)) - r/2;
         assert.ok(Math.abs(r-Math.round(r))<.003 && Math.abs(q-Math.round(q))<.003);
         await press('刪除島嶼');
-        assert.equal(await run('document.querySelectorAll(".map-dot").length'),2);
-        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
-        await click('#redo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),2);
-        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
+        assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount);
+        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
+        await click('#redo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount);
+        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
       });
 
       await check(12, 'Download and reopen edited standalone HTML in a new offline incognito context', async () => {
@@ -746,12 +750,13 @@ try {
         await until('finished HTML download', async()=> (await readdir(directory)).includes(name) && await htmlComplete(join(directory,name)));
         const source = await readFile(join(directory,name),'utf8');
         const data = JSON.parse(source.match(/<script id="island-seed" type="application\/json">([^<]+)/)[1]);
-        assert.equal(data.state.islands.length,3);
+        assert.equal(data.state.islands.length,islandCount+1);
         assert.equal(data.state.islands.find(it=>it.id===custom).building.type,'tower');
         assert.equal(data.state.islands.find(it=>it.id===custom).decor.length,2);
         assert.equal(data.state.world.style,'neon');
         assert.equal(data.state.routes[0].type,'bridge');
         assert.ok(data.model.startsWith('data:'));
+        assert.deepEqual(Object.keys(data.terrain),['main','satellite','bridge']);
         const clean = await tab(true);
         try {
           await clean.load(pathToFileURL(join(directory,name)).href);
@@ -759,7 +764,7 @@ try {
           assert.equal(await clean.run('document.querySelector("#guide").hidden'),true);
           assert.equal(await clean.run('document.querySelector("#onboarding").hidden'),false);
           await clean.run('document.querySelector("#onboarding-dismiss").click()');
-          assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),3);
+          assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),islandCount+1);
           assert.equal(await clean.run('helpers.find(n=>n.isPointLight).length'),6);
           await clean.run('document.querySelector(".map-dot[aria-label=驗收島]").click()');
           assert.equal(await clean.run('document.querySelector("#info-title").textContent'),'驗收島');
@@ -813,7 +818,7 @@ try {
         assert.equal(await run('helpers.group("worksheet-demo").position.x'), -8.3);
         await next();
         await go(1);
-        const tower = () => run('helpers.group("beacon").children.find(node=>node.isGroup).children.length');
+        const tower = () => run('helpers.group("beacon").children.find(node=>node.userData.building).children.length');
         const initialTower = await tower();
         await action('building');
         const savedBuilding = await tower();
@@ -841,7 +846,7 @@ try {
         await next();
         await go(4);
         await action('route');
-        assert.ok(await run('helpers.find(n=>n.isMesh && n.geometry.attributes.color).length>0'));
+        assert.equal(await run('helpers.find(n=>n.userData.routeId==="ferry").length'),1);
         await action('buoy');
         assert.ok(await run('helpers.find(n=>n.isGroup && n.position.x===5.5 && n.position.z===4.5).length>0'));
         await next();
@@ -854,7 +859,7 @@ try {
         assert.ok(await run('helpers.find(n=>n.isPointLight).length>0'));
         await next();
         await go(7);
-        assert.ok(await run('helpers.points(85).visible && helpers.find(n=>n.isSprite).length===2'));
+        assert.ok(await run('helpers.points(85).visible && helpers.find(n=>n.isSprite).length===' + islandCount));
         await action('beacon');
         assert.equal(await run('document.querySelector("#info-title").textContent'),'晨星燈塔');
         await next();

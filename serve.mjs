@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pipeline } from 'node:stream';
+import { terrainFiles } from './terrain-assets.mjs';
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -10,6 +11,7 @@ const files = new Map([
   ['/island.bundle.js', ['island.bundle.js', 'text/javascript; charset=utf-8']],
   ['/leo-aiolia.glb', ['leo-aiolia.glb', 'model/gltf-binary']],
   ['/leo-aiolia-web.glb', ['leo-aiolia-web.glb', 'model/gltf-binary']],
+  ...Object.values(terrainFiles).map(file => [file.slice(1), [file, 'model/gltf-binary']]),
 ]);
 
 const server = createServer(async (request, response) => {

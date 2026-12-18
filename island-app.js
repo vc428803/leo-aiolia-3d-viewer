@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { fitDecoration, IslandWorld, PLINTH } from './island-world.js';
 import { guideSteps } from './island-guide.js';
 import { createOnboarding } from './island-onboarding.js';
+import { terrainFiles } from './terrain-assets.mjs';
 
 const $ = id => document.getElementById(id);
 const originalHtml = '<!doctype html>\n' + document.documentElement.outerHTML;
@@ -17,6 +18,10 @@ const storageKey = exported
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const assetUrl = new URL('./leo-aiolia-web.glb', document.baseURI).href;
 const heroBytes = fetchAsset(exported?.model ?? assetUrl).then(response => response.arrayBuffer());
+const terrainAssets = Object.fromEntries(Object.entries(terrainFiles).flatMap(([kind, file]) => {
+  const source = exported ? exported.terrain?.[kind] : new URL(file, document.baseURI).href;
+  return source ? [[kind, source]] : [];
+}));
 const newId = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -55,6 +60,29 @@ const initial = {
   routes: [{ id: 'ferry', from: 'leo', to: 'beacon', type: 'boat' }],
 };
 
+const satellites = [
+  ['east', '東方石台'], ['dawn', '曙光石台'], ['south', '南方石台'],
+  ['west', '西方石台'], ['tide', '潮汐石台'], ['north', '北方石台'],
+];
+if (Object.keys(terrainAssets).length) {
+  initial.world.time = 'day';
+  initial.islands[0].terrain = 'main';
+  initial.islands[1].terrain = 'satellite';
+  initial.routes[0].type = 'bridge';
+  const start = Math.atan2(initial.islands[1].z, initial.islands[1].x);
+  const distance = Math.hypot(initial.islands[1].x, initial.islands[1].z);
+  for (const [index, [id, title]] of satellites.entries()) {
+    const angle = start + (index + 1) * Math.PI * 2 / 7;
+    initial.islands.push({
+      id, title, x: Number((Math.cos(angle) * distance).toFixed(2)),
+      z: Number((Math.sin(angle) * distance).toFixed(2)), radius: 2.18,
+      color: '#b5a28b', hero: false, terrain: 'satellite', desc: '沿著石橋可返回獅子宮。', url: '',
+      building: { type: 'none', x: 0, z: 0, color: '#d8c6a7', size: 1, angle: 0 }, decor: [],
+    });
+    initial.routes.push({ id: 'bridge-' + id, from: 'leo', to: id, type: 'bridge' });
+  }
+}
+
 function restore() {
   const valid = input => input?.world && Array.isArray(input.islands) && Array.isArray(input.floats) && Array.isArray(input.routes);
   let saved;
@@ -68,6 +96,10 @@ function restore() {
   if (lesson < 4) Object.assign(result.world, initial.world, { waveHeight: 0, waveSpeed: 0 });
   if (lesson < 5) { result.floats = []; result.routes = []; }
   for (const island of result.islands) {
+    if (Object.keys(terrainAssets).length && island.terrain == null) {
+      if (island.id === 'leo') island.terrain = 'main';
+      if (island.id === 'beacon') island.terrain = 'satellite';
+    }
     if (lesson < 2) island.building.type = 'none';
     if (lesson < 3) island.decor = [];
     for (const item of island.decor) fitDecoration(item, island.radius);
@@ -299,7 +331,7 @@ function overview(immediate = false) {
   const halfWidth = Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
   const distance = Math.max(extent, (size.x * .55 + size.z * .10) / halfWidth);
   const target = center.clone().add(new T.Vector3(0, .95, 0));
-  const position = center.add(new T.Vector3(distance * .17, distance * .46, distance * .89));
+  const position = center.add(new T.Vector3(distance * .17, distance * .67, distance * .75));
   focus(position, target, immediate);
 }
 
@@ -984,13 +1016,16 @@ async function exportScene(source, trigger) {
   try {
     const snapshot = structuredClone(source);
     for (const item of snapshot.islands) item.url = safeUrl(item.url) ?? '';
-    const [bundle, model] = await Promise.all([
+    const [bundle, model, terrain] = await Promise.all([
       bundleSource?.trim() || fetchAsset(new URL('./island.bundle.js', document.baseURI)).then(response => response.text()),
       exported?.model || fetchAsset(assetUrl).then(response => response.blob()).then(readDataUrl),
+      exported?.terrain ?? Promise.all(Object.entries(terrainAssets).map(async ([kind, url]) => [
+        kind, await fetchAsset(url).then(response => response.blob()).then(readDataUrl),
+      ])).then(Object.fromEntries),
     ]);
     const file = new DOMParser().parseFromString(originalHtml, 'text/html');
     file.querySelector('#island-seed').textContent = JSON.stringify({
-      state: snapshot, model, lesson, draftId: newId(),
+      state: snapshot, model, terrain, lesson, draftId: newId(),
     }).replaceAll('<', '\\u003c');
     const script = file.querySelector('#island-app');
     script.removeAttribute('src');
@@ -1184,6 +1219,7 @@ function showGuideStep(index) {
   state = structuredClone(guide.index === 0 || guide.index === guideSteps.length - 1 ? guide.saved.state : initial);
   undoStack.length = redoStack.length = 0;
   if (guide.index === 7) state.world.time = 'night';
+  if (guide.index === 4) state.routes[0].type = 'boat';
   if (guide.index === 8 || guide.index === 10) ensureGuideIsland();
   $('guide-step').value = String(guide.index);
   $('guide-count').textContent = '第 ' + (guide.index + 1) + '／' + guideSteps.length + ' 關';
@@ -1339,6 +1375,17 @@ heroBytes.then(async bytes => {
   console.error(error);
   $('status').textContent = '島嶼已載入，角色模型載入失敗。';
 });
+
+if (Object.keys(terrainAssets).length) {
+  Promise.all(Object.entries(terrainAssets).map(async ([kind, url]) => [
+    kind, await fetchAsset(url).then(response => response.arrayBuffer()),
+  ])).then(files => world.loadTerrain(files)).then(() => {
+    canvas.dataset.terrain = 'ready';
+  }).catch(error => {
+    console.error(error);
+    canvas.dataset.terrain = 'fallback';
+  });
+}
 
 let previousFrame = performance.now();
 function renderFrame(now) {
