@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const argumentsList = process.argv.slice(2);
 const sidebarOnly = argumentsList.includes('--sidebar');
 const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => value !== '--sidebar');
-const sidebarCase = 'Editor toggle and usable sidebar on desktop and narrow screens';
+const sidebarCase = 'Responsive editor with portrait preview, landscape sidebar and keyboard-safe fields';
 const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
 const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
 const submission = resolve(inputFile || 'island-submission/學號_3D動態島.html');
@@ -395,34 +395,94 @@ try {
       });
       await check(6, sidebarCase, async () => {
         await visit();
+        async function device(width, height, mobile = width < 1000) {
+          await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+          await page.call('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+        }
+        const layout = () => statement(`
+          const editor = h.id('editor');
+          const panel = editor.getBoundingClientRect();
+          const stage = h.id('viewport').getBoundingClientRect();
+          const footer = editor.querySelector('.panel-footer').getBoundingClientRect();
+          const close = h.id('close-editor').getBoundingClientRect();
+          const text = h.field('網頁標題');
+          return {
+            expanded: h.id('mode').getAttribute('aria-expanded'),
+            visible: !editor.hidden && panel.width > 200 && panel.top >= 0 && panel.bottom <= visualViewport.height + 1,
+            rightAligned: Math.abs(panel.right - innerWidth) < 2,
+            besideStage: Math.abs(panel.left - stage.right) < 2,
+            overlaysStage: panel.top === stage.top && panel.left < stage.right,
+            belowStage: Math.abs(panel.top - stage.bottom) < 2 && panel.width === stage.width,
+            stageHeight: stage.height,
+            stageTouchable: document.elementFromPoint(stage.x + stage.width / 2, stage.y + stage.height / 2)?.tagName === 'CANVAS',
+            fieldsScrollable: h.id('fields').scrollHeight > h.id('fields').clientHeight,
+            closeReachable: document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2)?.id === 'close-editor',
+            footerVisible: footer.bottom <= visualViewport.height + 1 && footer.top > panel.top,
+            horizontalScroll: document.documentElement.scrollWidth > innerWidth,
+            fontSize: parseFloat(getComputedStyle(text).fontSize),
+            tapHeight: h.id('save').getBoundingClientRect().height,
+          };
+        `);
+        async function checkKeyboard(limit) {
+          await until('keyboard layout', () => run('document.body.classList.contains("editor-keyboard")'));
+          const keyboard = await statement(`
+            const field = document.activeElement.getBoundingClientRect();
+            const scroller = h.id('fields').getBoundingClientRect();
+            const save = h.id('save').getBoundingClientRect();
+            return { focusOnScreen: field.top >= scroller.top - 1 && field.bottom <= scroller.bottom + 1, saveBottom: save.bottom };
+          `);
+          assert.ok(keyboard.focusOnScreen && keyboard.saveBottom <= limit, JSON.stringify(keyboard));
+        }
         try {
-          for (const [width, height] of [[1280, 800], [390, 844], [320, 620]]) {
-            await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
+          for (const [width, height, arrangement] of [[1280, 800, 'side'], [768, 950, 'overlay'], [390, 844, 'bottom'], [320, 568, 'bottom'], [844, 390, 'side']]) {
+            await device(width, height);
             assert.equal(await run('document.querySelector("#mode").getAttribute("aria-expanded")'), 'false');
             await click('#mode');
             await panel('islands');
-            const layout = await statement(`
-              const editor = h.id('editor');
-              const panel = editor.getBoundingClientRect();
-              const stage = h.id('viewport').getBoundingClientRect();
-              const footer = editor.querySelector('.panel-footer').getBoundingClientRect();
-              const close = h.id('close-editor').getBoundingClientRect();
-              return {
-                expanded: h.id('mode').getAttribute('aria-expanded'),
-                visible: !editor.hidden && panel.width > 200 && panel.top >= 0 && panel.bottom <= innerHeight + 1,
-                rightAligned: Math.abs(panel.right - innerWidth) < 2,
-                besideStage: Math.abs(panel.left - stage.right) < 2,
-                overlaysStage: panel.top === stage.top && panel.left < stage.right,
-                fieldsScrollable: h.id('fields').scrollHeight > h.id('fields').clientHeight,
-                closeReachable: document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2)?.id === 'close-editor',
-                footerVisible: footer.bottom <= innerHeight + 1 && footer.top > panel.top,
-              };
-            `);
-            assert.equal(layout.expanded, 'true');
-            assert.ok(layout.visible && layout.rightAligned && layout.closeReachable && layout.footerVisible);
-            if (width >= 800) assert.ok(layout.besideStage);
-            else assert.ok(layout.overlaysStage && layout.fieldsScrollable);
-            if (width === 390) await page.screenshot(mode + '-narrow-editor');
+            const bounds = await layout();
+            assert.equal(bounds.expanded, 'true');
+            assert.ok(bounds.visible && bounds.rightAligned && bounds.closeReachable && bounds.footerVisible && !bounds.horizontalScroll, JSON.stringify(bounds));
+            if (arrangement === 'side') assert.ok(bounds.besideStage, JSON.stringify(bounds));
+            if (arrangement === 'overlay') assert.ok(bounds.overlaysStage, JSON.stringify(bounds));
+            if (arrangement === 'bottom') assert.ok(bounds.belowStage && bounds.stageTouchable && bounds.fieldsScrollable, JSON.stringify(bounds));
+            if (width < 1000) assert.ok(bounds.fontSize >= 16 && bounds.tapHeight >= 44, JSON.stringify(bounds));
+            if (width === 390) {
+              await page.screenshot(mode + '-portrait-editor');
+              await click('#editor-size');
+              const expanded = await layout();
+              assert.ok(expanded.belowStage && expanded.stageHeight + 35 < bounds.stageHeight && expanded.footerVisible);
+              await click('#editor-size');
+              assert.equal((await layout()).stageHeight, bounds.stageHeight);
+              await statement(`
+                h.field('島內 Z').focus({preventScroll:true});
+                Object.defineProperty(visualViewport, 'height', { configurable: true, value: 460 });
+                visualViewport.dispatchEvent(new Event('resize'));
+              `);
+              await checkKeyboard(461);
+              await page.screenshot(mode + '-keyboard-editor');
+              await statement(`delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'));`);
+              await device(width, 460);
+              await checkKeyboard(461);
+              await statement('document.activeElement.blur();');
+              await device(width, height);
+              await until('compact preview returns after keyboard', () => run('!document.body.classList.contains("editor-keyboard")'));
+              const originalTitle = await get('網頁標題');
+              const mobileTitle = originalTitle + ' · 手機測試';
+              await set('網頁標題', mobileTitle);
+              const [x, y] = await statement(`
+                const save = h.id('save').getBoundingClientRect();
+                return [Math.round(save.x + save.width / 2), Math.round(save.y + save.height / 2)];
+              `);
+              await page.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+              await page.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              await until('phone touch saves edited island', () => run(`
+                document.querySelector('#notice').textContent.includes('已存') &&
+                Object.values(localStorage).some(value => value.includes(${JSON.stringify(mobileTitle)}))
+              `));
+              await set('網頁標題', originalTitle);
+              await click('#save');
+            }
+            if (width === 844) await page.screenshot(mode + '-landscape-editor');
             await click('#close-editor');
             assert.ok(await run('document.querySelector("#editor").hidden && document.activeElement.id === "mode"'));
           }
@@ -436,7 +496,7 @@ try {
             } finally { await direct.close(); }
           }
         } finally {
-          await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+          await device(1280, 800, false);
         }
       });
 

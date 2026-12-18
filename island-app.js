@@ -73,6 +73,9 @@ function restore() {
 
 let state = restore();
 let editing = exported?.editor === true || lesson < 6 || (!exported && new URLSearchParams(location.search).get('edit') === '1');
+let editorExpanded = false;
+let editorViewportFrame = 0;
+let editorViewportReference = { width: innerWidth, height: innerHeight };
 let tab = 'islands';
 let selected = state.islands[0]?.id;
 let selectedDecor;
@@ -841,16 +844,64 @@ function updateMode() {
   }
   $('tour').hidden = editing || lesson < 9;
   $('sail').hidden = editing || lesson < 10;
+  scheduleEditorViewport();
 }
+
+function setEditorExpanded(open) {
+  editorExpanded = open;
+  $('editor').dataset.expanded = String(open);
+  $('editor-size').setAttribute('aria-expanded', String(open));
+  $('editor-size').textContent = open ? '收合' : '展開';
+}
+
 function toggleEditor(open) {
   editing = open;
+  if (!open) setEditorExpanded(false);
   updateMode();
   $(editing ? 'close-editor' : 'mode').focus({ preventScroll: true });
 }
+
+function scheduleEditorViewport() {
+  if (!editorViewportFrame) editorViewportFrame = requestAnimationFrame(syncEditorViewport);
+}
+
+function syncEditorViewport() {
+  editorViewportFrame = 0;
+  const viewport = window.visualViewport;
+  const field = document.activeElement;
+  const fields = $('fields');
+  const editingField = editing && innerWidth <= 930 && fields.contains(field)
+    && field.matches('input[type=number],input[type=text],textarea');
+  if (!editingField || Math.abs(editorViewportReference.width - innerWidth) > 32) {
+    editorViewportReference = { width: innerWidth, height: innerHeight };
+  }
+  const height = Math.min(innerHeight, viewport?.height ?? innerHeight);
+  const keyboard = editingField && Math.abs((viewport?.scale ?? 1) - 1) < .05
+    && Math.max(innerHeight, editorViewportReference.height) - height > 100;
+  document.body.classList.toggle('editor-keyboard', keyboard);
+  if (!keyboard) {
+    document.body.style.removeProperty('--editor-viewport-height');
+    document.body.style.removeProperty('--editor-viewport-offset');
+    return;
+  }
+  document.body.style.setProperty('--editor-viewport-height', Math.floor(height) + 'px');
+  document.body.style.setProperty('--editor-viewport-offset', Math.round(viewport?.offsetTop ?? 0) + 'px');
+  const fieldRect = field.getBoundingClientRect();
+  const scrollRect = fields.getBoundingClientRect();
+  if (fieldRect.bottom > scrollRect.bottom - 8) fields.scrollTop += fieldRect.bottom - scrollRect.bottom + 8;
+  else if (fieldRect.top < scrollRect.top + 8) fields.scrollTop -= scrollRect.top - fieldRect.top + 8;
+}
+
 $('mode').addEventListener('click', () => toggleEditor(!editing));
 $('close-editor').addEventListener('click', () => toggleEditor(false));
+$('editor-size').addEventListener('click', () => setEditorExpanded(!editorExpanded));
 $('editor').addEventListener('pointerdown', holdEditorCamera);
 $('editor').addEventListener('focusin', holdEditorCamera);
+$('editor').addEventListener('focusin', scheduleEditorViewport);
+$('editor').addEventListener('focusout', scheduleEditorViewport);
+window.addEventListener('resize', scheduleEditorViewport);
+window.visualViewport?.addEventListener('resize', scheduleEditorViewport);
+window.visualViewport?.addEventListener('scroll', scheduleEditorViewport);
 $('close-info').addEventListener('click', closeInfo);
 $('overview').addEventListener('click', () => { stopTour(); if (sailing) stopSailing(); overview(); });
 $('undo').addEventListener('click', () => history(true));
