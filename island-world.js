@@ -7,6 +7,7 @@ export const PLINTH = SURFACE + 0.22;
 const GRASS_RADIUS = .89;
 const TAU = Math.PI * 2;
 const WATER_Y = -0.16;
+const mobileRendering = '(pointer: coarse) and (max-width: 1100px), (max-width: 600px)';
 
 const styles = {
   low: { sea: 0x197c8e, deep: 0x18556e, cliff: 0x84634a, sand: 0xeac68e, fill: 0xffedcc, ground: 0x6d8b97, environment: 1, sun: 1, sky: [0xffbc85, 0x9ed2de, 0x172843] },
@@ -57,12 +58,33 @@ function cone(parent, radius, height, color, x, y, z, sides = 6, options) {
   return cylinder(parent, 0, radius, height, color, x, y, z, sides, options);
 }
 
-function rock(parent, color, x, y, z, size) {
-  const object = mesh(parent, new T.DodecahedronGeometry(1, 0), color, { flatShading: true });
-  object.position.set(x, y + size * 0.54, z);
-  object.scale.set(size, size * 0.52, size * 0.83);
-  object.rotation.y = x + z;
-  return object;
+function instances(parent, geometry, placements, options) {
+  const material = new T.MeshStandardMaterial({ color: 0xffffff, roughness: .79, ...options });
+  const batch = new T.InstancedMesh(geometry, material, placements.length);
+  const form = new T.Object3D();
+  const tint = new T.Color();
+  for (const [index, { color, position, scale, angle }] of placements.entries()) {
+    form.position.fromArray(position);
+    form.scale.fromArray(scale ?? [1, 1, 1]);
+    form.rotation.y = angle ?? 0;
+    form.updateMatrix();
+    batch.setMatrixAt(index, form.matrix);
+    batch.setColorAt(index, tint.set(color));
+  }
+  batch.castShadow = true;
+  batch.receiveShadow = true;
+  parent.add(batch);
+  return batch;
+}
+
+function rockPlacement(color, x, y, z, size) {
+  return {
+    color, position: [x, y + size * .54, z], scale: [size, size * .52, size * .83], angle: x + z,
+  };
+}
+
+function rocks(parent, placements) {
+  instances(parent, new T.DodecahedronGeometry(1, 0), placements, { flatShading: true });
 }
 
 function unitNoise(seed) {
@@ -75,14 +97,16 @@ function terrainArt(root, item, palette) {
   const body = cylinder(root, radius * 0.99, radius * 0.82, 1.3, palette.cliff, 0, -0.22, 0);
   body.material.flatShading = true;
   cylinder(root, radius, radius * 0.98, 0.24, palette.sand, 0, 0.36, 0);
-  const grass = cylinder(root, radius * GRASS_RADIUS, radius * 0.98, 0.20, color, 0, SURFACE - 0.10, 0, 6, { emissiveIntensity: 0 });
+  const grass = cylinder(root, radius * GRASS_RADIUS, radius * 0.98, 0.20, color, 0, SURFACE - 0.10, 0, 6, {
+    emissive: 0xf5bb66, emissiveIntensity: 0,
+  });
   // The thin soil ring joins the grass and sand layers.
   cylinder(root, radius * 0.98, radius * 0.98, 0.1, color, 0, 0.53, 0);
-  for (let i = 0; i < 18; i++) {
+  rocks(root, Array.from({ length: 18 }, (_, i) => {
     const a = i * TAU / 18;
     const r = radius * (0.79 + unitNoise(i + 3) * 0.08);
-    rock(root, i % 2 ? palette.cliff : palette.sand, Math.sin(a) * r, -.24, Math.cos(a) * r, .16 + unitNoise(i + 8) * .27);
-  }
+    return rockPlacement(i % 2 ? palette.cliff : palette.sand, Math.sin(a) * r, -.24, Math.cos(a) * r, .16 + unitNoise(i + 8) * .27);
+  }));
   const shoreline = new T.Mesh(new T.RingGeometry(radius * .947, radius * .971, 6),
     new T.MeshBasicMaterial({ color: 0xd3f2e8, transparent: true, opacity: .46, depthWrite: false }));
   shoreline.rotation.x = -Math.PI / 2;
@@ -111,25 +135,26 @@ function garden(parent, item, shade) {
   root.scale.setScalar(size);
   parent.add(root);
   if (type === 'rock') {
-    rock(root, shade === 'neon' ? 0x9976ba : 0xb4a48a, 0, 0, 0, .45);
-    rock(root, 0x879385, .36, 0, .16, .24);
+    rocks(root, [
+      rockPlacement(shade === 'neon' ? 0x9976ba : 0xb4a48a, 0, 0, 0, .45),
+      rockPlacement(0x879385, .36, 0, .16, .24),
+    ]);
   } else if (type === 'flower') {
-    for (let i = 0; i < 5; i++) {
+    const stems = Array.from({ length: 5 }, (_, i) => {
       const angle = i * TAU / 5;
-      const x = Math.sin(angle) * .24;
-      const z = Math.cos(angle) * .24;
-      cylinder(root, .018, .024, .24, 0x588453, x, .12, z, 5);
-      const bloom = mesh(root, new T.IcosahedronGeometry(.102), i % 2 ? 0xf4a76a : 0xffdf9d);
-      bloom.position.set(x, .25, z);
-    }
+      return { color: 0x588453, position: [Math.sin(angle) * .24, .12, Math.cos(angle) * .24] };
+    });
+    instances(root, new T.CylinderGeometry(.018, .024, .24, 5), stems);
+    instances(root, new T.IcosahedronGeometry(.102), stems.map(({ position: [x, , z] }, i) => ({
+      color: i % 2 ? 0xf4a76a : 0xffdf9d, position: [x, .25, z],
+    })));
   } else {
     cylinder(root, .09, .16, 1.02, 0x5e4434, 0, .51, 0, 7);
     const leaves = shade === 'neon' ? [0xcb58c0, 0x754ecc] : shade === 'pastel' ? [0xf4a7aa, 0xe78eae] : [0xc18539, 0x7c8e46, 0xdda651];
-    for (let i = 0; i < 4; i++) {
-      const canopy = mesh(root, new T.IcosahedronGeometry(.52, 0), leaves[i % leaves.length], { flatShading: true });
-      canopy.position.set(Math.cos(i * 2.4) * .31, 1.1 + i * .15, Math.sin(i * 2.4) * .27);
-      canopy.scale.y = 1.2;
-    }
+    instances(root, new T.IcosahedronGeometry(.52, 0), Array.from({ length: 4 }, (_, i) => ({
+      color: leaves[i % leaves.length], position: [Math.cos(i * 2.4) * .31, 1.1 + i * .15, Math.sin(i * 2.4) * .27],
+      scale: [1, 1.2, 1],
+    })), { flatShading: true });
   }
 }
 
@@ -148,10 +173,11 @@ function architecture(root, config) {
     box(group, 3.4, .16, 1.65, 0xa99072, 0, .08, 0);
     box(group, 3.05, .15, 1.42, color, 0, .22, .03);
     box(group, 2.75, .15, 1.22, color, 0, .35, -.02);
-    for (const x of [-1.15, -.69, .69, 1.15]) {
-      cylinder(group, .12, .15, 1.62, color, x, 1.20, .29, 10);
-      cylinder(group, .20, .19, .10, 0xf3d29d, x, 1.98, .29, 8);
-    }
+    const columns = [-1.15, -.69, .69, 1.15];
+    instances(group, new T.CylinderGeometry(.12, .15, 1.62, 10),
+      columns.map(x => ({ color, position: [x, 1.20, .29] })));
+    instances(group, new T.CylinderGeometry(.20, .19, .10, 8),
+      columns.map(x => ({ color: 0xf3d29d, position: [x, 1.98, .29] })));
     box(group, 2.65, 1.55, .13, color, 0, 1.19, -.50);
     box(group, 2.8, .22, 1.22, 0xf4d39a, 0, 2.15, 0);
     const roof = new T.Shape();
@@ -203,6 +229,7 @@ export function boat(parent, flying = false) {
     float.scale.set(.31, .29, .67);
     float.position.y = 1.65;
   }
+  for (const part of group.children) part.castShadow = false;
   return group;
 }
 
@@ -210,6 +237,7 @@ function disposeGroup(group) {
   const ownedMaterials = new Set();
   group.traverse(object => {
     if (object.isMesh || object.isPoints) {
+      if (object.isInstancedMesh) object.dispose();
       object.geometry.dispose();
       ownedMaterials.add(object.material);
     }
@@ -254,6 +282,21 @@ function seaMaterial() {
   });
 }
 
+function seaGeometry() {
+  const geometry = new T.PlaneGeometry(2, 2, 80, 80);
+  const positions = geometry.attributes.position;
+  // Keep the waves finely sampled near the camera and spend fewer vertices near the horizon.
+  const spread = value => {
+    const distance = Math.abs(value);
+    const radius = distance <= .72 ? distance * 50 : 36 + 139 * ((distance - .72) / .28) ** 1.55;
+    return Math.sign(value) * radius;
+  };
+  for (let i = 0; i < positions.count; i++) {
+    positions.setXY(i, spread(positions.getX(i)), spread(positions.getY(i)));
+  }
+  return geometry;
+}
+
 function particleTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 32;
@@ -281,12 +324,14 @@ function makeBird(scene) {
   const wings = [-1, 1].map(side => {
     const wing = new T.Group();
     const wingMesh = mesh(wing, new T.SphereGeometry(1, 6, 4), 0xffecd6);
+    wingMesh.castShadow = false;
     wingMesh.scale.set(.35, .038, .11);
     wingMesh.position.x = side * .28;
     bird.add(wing);
     return wing;
   });
   const body = mesh(bird, new T.SphereGeometry(.09, 8, 5), 0xf4ecdb);
+  body.castShadow = false;
   body.scale.z = 1.9;
   scene.add(bird);
   return { bird, wings };
@@ -343,6 +388,7 @@ function bridgeDeck(parent, sides) {
   geometry.dispose();
   deck.computeVertexNormals();
   mesh(parent, deck, 0xffffff, { vertexColors: true, side: T.DoubleSide });
+  const placements = [];
   for (const { a, b } of sides) {
     const length = a.distanceTo(b);
     const rail = box(parent, .06, .05, length, 0xe4b97b, (a.x + b.x) / 2, SURFACE + .24, (a.y + b.y) / 2);
@@ -350,9 +396,10 @@ function bridgeDeck(parent, sides) {
     const posts = Math.ceil(length);
     for (let i = 0; i <= posts; i++) {
       const p = a.clone().lerp(b, (i + .09) / (posts + .18));
-      box(parent, .075, .23, .075, 0x956d4e, p.x, SURFACE + .115, p.y);
+      placements.push({ color: 0x956d4e, position: [p.x, SURFACE + .115, p.y] });
     }
   }
+  instances(parent, new T.BoxGeometry(.075, .23, .075), placements);
 }
 
 export class IslandWorld {
@@ -360,11 +407,12 @@ export class IslandWorld {
     this.stage = stage;
     this.scene = new T.Scene();
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+    this.mobileQuery = matchMedia(mobileRendering);
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.13;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     canvasHost.append(this.renderer.domElement);
 
     const environment = new RoomEnvironment();
@@ -378,7 +426,7 @@ export class IslandWorld {
     this.sun = new T.DirectionalLight(0xffe4b8, 3.1);
     this.sun.position.set(-12, 18, 10);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.setScalar(this.mobileQuery.matches ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: .5, far: 60 });
     this.sun.shadow.normalBias = .038;
     this.sun.shadow.bias = -.00015;
@@ -387,7 +435,7 @@ export class IslandWorld {
     this.scene.fog = this.fog;
 
     this.seaMaterial = seaMaterial();
-    this.sea = new T.Mesh(new T.PlaneGeometry(350, 350, 144, 144), this.seaMaterial);
+    this.sea = new T.Mesh(seaGeometry(), this.seaMaterial);
     this.sea.rotation.x = -Math.PI / 2;
     this.sea.position.y = WATER_Y;
     this.scene.add(this.sea);
@@ -414,56 +462,107 @@ export class IslandWorld {
     this.wake.visible = false;
     this.islands = new Map();
     this.routeIssues = new Map();
+    this.islandEntries = [];
   }
 
-  async loadHero(url) {
-    const { scene } = await new GLTFLoader().loadAsync(url);
+  resize(width, height) {
+    const mobile = this.mobileQuery.matches;
+    const pixelLimit = mobile ? 640_000 : 2_600_000;
+    const ratio = Math.min(devicePixelRatio, mobile ? 1.25 : 1.6, Math.sqrt(pixelLimit / (width * height)));
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+  }
+
+  async loadHero(bytes) {
+    const { scene } = await new GLTFLoader().parseAsync(bytes, '');
     let bounds = new T.Box3().setFromObject(scene, true);
     scene.scale.multiplyScalar(4.15 / bounds.getSize(new T.Vector3()).y);
     bounds = new T.Box3().setFromObject(scene, true);
     const center = bounds.getCenter(new T.Vector3());
     scene.position.set(-center.x, PLINTH - bounds.min.y, -center.z);
     scene.traverse(object => {
-      if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; }
+      if (object.isMesh) {
+        object.geometry.computeBoundingBox();
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
     });
     this.heroRoot.add(scene);
+    this.renderer.shadowMap.needsUpdate = true;
     return new T.Box3().setFromObject(this.heroRoot, true).min.y;
+  }
+
+  buildIsland(island, style, design) {
+    const group = new T.Group();
+    group.userData.islandId = island.id;
+    this.islandLayer.add(group);
+    const top = terrainArt(group, { ...island, neon: style === 'neon' }, styles[style]);
+    const building = architecture(group, island.building);
+    for (const decoration of island.decor) garden(group, decoration, style);
+    if (island.hero) {
+      cylinder(group, 1.62, 1.67, .22, 0xc7af85, 0, SURFACE + .11, 0, 10);
+      cylinder(group, 1.70, 1.76, .08, 0x927251, 0, SURFACE + .05, 0, 10);
+      const ring = mesh(group, new T.TorusGeometry(1.51, .025, 8, 36), 0xe8c489, { metalness: .5 });
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = PLINTH + .012;
+      for (let i = 0; i < 4; i++) {
+        const z = 1.77 + i * .32;
+        if (z >= island.radius * .81) break;
+        box(group, .89, .055, .27, i % 2 ? 0xaf9675 : 0xc3a784, 0, SURFACE + .025, z);
+      }
+      group.add(this.heroRoot);
+    }
+    return { group, top, building, design, shadowY: 0 };
+  }
+
+  removeIsland(group) {
+    if (this.heroRoot.parent === group) this.heroRoot.removeFromParent();
+    disposeGroup(group);
+    group.removeFromParent();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   rebuild(state) {
     this.state = state;
-    const palette = styles[state.world.style];
-    this.heroRoot.removeFromParent();
-    disposeGroup(this.islandLayer);
+    const { style } = state.world;
+    const current = new Map();
+    for (const island of state.islands) {
+      const design = JSON.stringify([style, island.radius, island.color, island.hero, island.building, island.decor]);
+      let entry = this.islands.get(island.id);
+      if (!entry || entry.design !== design) {
+        if (entry) this.removeIsland(entry.group);
+        entry = this.buildIsland(island, style, design);
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      if (entry.group.position.x !== island.x || entry.group.position.z !== island.z) {
+        entry.group.position.x = island.x;
+        entry.group.position.z = island.z;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      entry.island = island;
+      current.set(island.id, entry);
+    }
+    for (const [id, entry] of this.islands) {
+      if (!current.has(id)) this.removeIsland(entry.group);
+    }
+    this.islands = current;
+    this.islandEntries = [...current.values()];
+    this.rebuildRoutes(state);
+    this.updateLighting();
+  }
+
+  rebuildRoutes(state) {
+    const shore = id => {
+      const island = this.islands.get(id)?.island;
+      return island && [island.x, island.z, island.radius];
+    };
+    const design = JSON.stringify([state.floats, state.routes, state.routes.map(item => [shore(item.from), shore(item.to)])]);
+    if (this.routeDesign === design) return;
+    this.routeDesign = design;
+    this.renderer.shadowMap.needsUpdate = true;
     disposeGroup(this.routeLayer);
-    this.islands.clear();
     this.routeIssues.clear();
     this.floaters = [];
     this.transports = [];
-    for (const island of state.islands) {
-      const group = new T.Group();
-      group.position.set(island.x, 0, island.z);
-      group.userData.islandId = island.id;
-      this.islandLayer.add(group);
-      const top = terrainArt(group, { ...island, neon: state.world.style === 'neon' }, palette);
-      const building = architecture(group, island.building);
-      for (const decoration of island.decor) garden(group, decoration, state.world.style);
-      if (island.hero) {
-        cylinder(group, 1.62, 1.67, .22, 0xc7af85, 0, SURFACE + .11, 0, 10);
-        cylinder(group, 1.70, 1.76, .08, 0x927251, 0, SURFACE + .05, 0, 10);
-        const ring = mesh(group, new T.TorusGeometry(1.51, .025, 8, 36), 0xe8c489, { metalness: .5 });
-        ring.rotation.x = Math.PI / 2;
-        ring.position.y = PLINTH + .012;
-        for (let i = 0; i < 4; i++) {
-          const z = 1.77 + i * .32;
-          if (z >= island.radius * .81) break;
-          box(group, .89, .055, .27, i % 2 ? 0xaf9675 : 0xc3a784, 0, SURFACE + .025, z);
-        }
-        group.add(this.heroRoot);
-      }
-      this.islands.set(island.id, { group, top, building, island });
-    }
-
     for (const item of state.floats) {
       const group = new T.Group();
       this.routeLayer.add(group);
@@ -473,12 +572,12 @@ export class IslandWorld {
         cylinder(group, .14, .16, .06, 0xffebcc, 0, .33, 0, 10);
         cone(group, .17, .23, 0xbe563a, 0, .46, 0, 10);
       } else {
-        rock(group, 0x939494, 0, -.13, 0, .55);
+        rocks(group, [rockPlacement(0x939494, 0, -.13, 0, .55)]);
       }
+      for (const part of group.children) part.castShadow = false;
       this.floaters.push(group);
     }
     for (const item of state.routes) this.addRoute(item);
-    this.updateLighting();
   }
 
   addRoute(item) {
@@ -520,7 +619,12 @@ export class IslandWorld {
     this.ambient.intensity = night ? .52 : storm ? 1.45 : 1.76;
     this.sun.intensity = (night ? 1.05 : storm ? .65 : 2.45) * palette.sun;
     this.sun.color.set(night ? 0x95b6ff : time === 'dawn' ? 0xffc895 : 0xfff1d6);
-    this.sun.position.set(time === 'dawn' ? -14 : -7, time === 'day' ? 19 : 8, 10);
+    const sunX = time === 'dawn' ? -14 : -7;
+    const sunY = time === 'day' ? 19 : 8;
+    if (this.sun.position.x !== sunX || this.sun.position.y !== sunY) {
+      this.sun.position.set(sunX, sunY, 10);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.scene.environmentIntensity = (night ? .32 : .76) * palette.environment;
     const sea = this.seaMaterial.uniforms;
     sea.deep.value.set(palette.deep).multiplyScalar(night ? .37 : .90);
@@ -549,11 +653,19 @@ export class IslandWorld {
     this.seaMaterial.uniforms.time.value = time;
     this.seaMaterial.uniforms.speed.value = waveSpeed;
     this.seaMaterial.uniforms.amplitude.value = waveHeight;
-    const entries = Array.from(this.islands.values());
-    for (const { group, top, building, island } of entries) {
+    this.sea.position.x = Math.round(camera.position.x / 12) * 12;
+    this.sea.position.z = Math.round(camera.position.z / 12) * 12;
+    const entries = this.islandEntries;
+    for (const entry of entries) {
+      const { group, top, building, island } = entry;
       const active = island.id === hovered;
-      group.position.y = T.MathUtils.damp(group.position.y, active ? .21 : 0, 9, dt);
-      top.emissive.setHex(0xf5bb66);
+      const height = active ? .21 : 0;
+      const y = T.MathUtils.damp(group.position.y, height, 9, dt);
+      group.position.y = Math.abs(height - y) < .003 ? height : y;
+      if (Math.abs(group.position.y - entry.shadowY) > .036 || (group.position.y === height && entry.shadowY !== height)) {
+        entry.shadowY = group.position.y;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
       top.emissiveIntensity = T.MathUtils.damp(top.emissiveIntensity, active ? .39 : 0, 9, dt);
       if (building?.beam) building.beam.rotation.y = time * .72 + island.x;
     }

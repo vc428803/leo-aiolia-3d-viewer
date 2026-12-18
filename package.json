@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild island-app.js --bundle --minify --format=iife --outfile=island.bundle.js",
+    "optimize:model": "node scripts/optimize-model.mjs",
     "start": "node serve.mjs",
     "submission": "npm run build && node make-submission.mjs",
     "verify:worksheet": "node scripts/verify-worksheet.mjs"
@@ -12,6 +13,7 @@
     "three": "0.180.0"
   },
   "devDependencies": {
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "sharp": "0.35.6"
   }
 }

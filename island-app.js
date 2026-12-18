@@ -15,7 +15,8 @@ const storageKey = exported
   ? 'leo-aiolia-' + (exported.editor ? 'lesson-' + lesson : 'export-' + (exported.draftId ?? 'legacy') + ':' + location.pathname)
   : 'leo-aiolia-islands-v1';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const assetUrl = new URL('./leo-aiolia.glb', document.baseURI).href;
+const assetUrl = new URL('./leo-aiolia-web.glb', document.baseURI).href;
+const heroBytes = fetchAsset(exported?.model ?? assetUrl).then(response => response.arrayBuffer());
 const newId = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -157,7 +158,13 @@ function history(back) {
 
 const markers = new Map();
 const dots = new Map();
-function createMarker(island, title) {
+function markerHeight(island) {
+  const { building } = island;
+  const roofHeight = { tower: 3.8, temple: 2.85, house: 1.9, none: 0 }[building.type];
+  return Math.max(island.hero ? 5.32 : 1.40, roofHeight * building.size + .99);
+}
+
+function createMarker(title) {
   const bitmap = document.createElement('canvas');
   const paint = bitmap.getContext('2d');
   const font = 'bold 25px "Microsoft JhengHei", system-ui, sans-serif';
@@ -190,37 +197,52 @@ function createMarker(island, title) {
   const sprite = new T.Sprite(material);
   sprite.center.set(.5, .15);
   sprite.name = title;
-  const { building } = island;
-  const roofHeight = { tower: 3.8, temple: 2.85, house: 1.9, none: 0 }[building.type];
-  const height = Math.max(island.hero ? 5.32 : 1.40, roofHeight * building.size + .99);
   world.scene.add(sprite);
-  return { sprite, ratio: bitmap.width / bitmap.height, height };
+  return { sprite, ratio: bitmap.width / bitmap.height, title };
+}
+
+function removeMarker(id, { sprite }) {
+  sprite.removeFromParent();
+  sprite.material.map.dispose();
+  sprite.material.dispose();
+  markers.delete(id);
 }
 
 function rebuild() {
   world.rebuild(state);
-  for (const { sprite } of markers.values()) {
-    sprite.removeFromParent();
-    sprite.material.map.dispose();
-    sprite.material.dispose();
+  for (const [id, marker] of markers) {
+    if (!world.islands.has(id)) removeMarker(id, marker);
   }
-  $('map').querySelectorAll('.map-dot').forEach(element => element.remove());
-  markers.clear();
-  dots.clear();
+  for (const [id, dot] of dots) {
+    if (world.islands.has(id)) continue;
+    dot.remove();
+    dots.delete(id);
+  }
   const range = Math.max(14, ...state.islands.map(i => Math.max(Math.abs(i.x), Math.abs(i.z)) + i.radius)) * 1.18;
   state.islands.forEach(island => {
     const title = island.title || '未命名島嶼';
-    if (lesson >= 8) markers.set(island.id, createMarker(island, title));
+    if (lesson >= 8) {
+      let marker = markers.get(island.id);
+      if (marker?.title !== title) {
+        if (marker) removeMarker(island.id, marker);
+        marker = createMarker(title);
+        markers.set(island.id, marker);
+      }
+      marker.height = markerHeight(island);
+    }
     if (lesson < 9) return;
-    const dot = document.createElement('button');
-    dot.className = 'map-dot';
+    let dot = dots.get(island.id);
+    if (!dot) {
+      dot = document.createElement('button');
+      dot.className = 'map-dot';
+      dot.addEventListener('click', () => selectIsland(island.id));
+      $('map').append(dot);
+      dots.set(island.id, dot);
+    }
     dot.setAttribute('aria-label', title);
     dot.title = title;
     dot.style.left = 50 + island.x / range * 45 + '%';
     dot.style.top = 50 + island.z / range * 45 + '%';
-    dot.addEventListener('click', () => selectIsland(island.id));
-    $('map').append(dot);
-    dots.set(island.id, dot);
   });
   if (activeInfo && world.islands.has(activeInfo)) showInfo(activeInfo);
   else closeInfo();
@@ -457,9 +479,11 @@ function steer(time, dt) {
 }
 
 const viewDirection = new T.Vector3();
+const bearing = $('bearing');
+let viewHeight = 1;
+let previousBearing;
 function overlayPositions() {
-  const height = Math.max(1, $('viewport').clientHeight);
-  const scale = 2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * 32 / height;
+  const scale = 2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * 32 / viewHeight;
   for (const [id, { island, group }] of world.islands) {
     const label = markers.get(id);
     if (!label) continue;
@@ -467,8 +491,11 @@ function overlayPositions() {
     label.sprite.scale.set(scale * label.ratio, scale, 1);
   }
   camera.getWorldDirection(viewDirection);
-  const angle = Math.atan2(viewDirection.x, -viewDirection.z);
-  $('bearing').style.transform = 'translate(-50%, -100%) rotate(' + angle + 'rad)';
+  const angle = Math.atan2(viewDirection.x, -viewDirection.z).toFixed(3);
+  if (angle !== previousBearing) {
+    bearing.style.transform = 'translate(-50%, -100%) rotate(' + angle + 'rad)';
+    previousBearing = angle;
+  }
 }
 
 class SceneAudio {
@@ -531,6 +558,9 @@ class SceneAudio {
     if (this.context?.state !== 'running') return;
     const { weather } = state.world;
     const now = this.context.currentTime;
+    if (weather === this.previousWeather && now < (this.nextMixUpdate ?? 0)) return;
+    this.previousWeather = weather;
+    this.nextMixUpdate = now + .06;
     const levels = {
       sea: (weather === 'clear' ? .24 : .15) + .05 * Math.sin(time * 1.15),
       rain: weather === 'rain' ? .40 : 0,
@@ -1261,9 +1291,10 @@ window.addEventListener('blur', () => keys.clear());
 function resize() {
   const { clientWidth: width, clientHeight: height } = $('viewport');
   if (!width || !height) return;
+  viewHeight = height;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  world.renderer.setSize(width, height, false);
+  world.resize(width, height);
 }
 new ResizeObserver(resize).observe($('viewport'));
 resize();
@@ -1298,35 +1329,36 @@ if (!editing && (exported?.guide || pageOptions.get('guide') === '1')) {
   onboarding.open({ focus: false });
 }
 
-Promise.resolve().then(async () => {
-  const modelUrl = exported?.model
-    ? URL.createObjectURL(await (await fetch(exported.model)).blob())
-    : assetUrl;
-  try {
-    const feet = await world.loadHero(modelUrl);
-    canvas.dataset.hero = 'ready';
-    canvas.dataset.footHeight = feet.toFixed(4);
-    canvas.dataset.platformHeight = PLINTH.toFixed(4);
-    $('status').hidden = true;
-  } finally {
-    if (exported?.model) URL.revokeObjectURL(modelUrl);
-  }
+heroBytes.then(async bytes => {
+  const feet = await world.loadHero(bytes);
+  canvas.dataset.hero = 'ready';
+  canvas.dataset.footHeight = feet.toFixed(4);
+  canvas.dataset.platformHeight = PLINTH.toFixed(4);
+  $('status').hidden = true;
 }).catch(error => {
   console.error(error);
   $('status').textContent = '島嶼已載入，角色模型載入失敗。';
 });
 
 let previousFrame = performance.now();
-world.renderer.setAnimationLoop(now => {
-  const dt = Math.min(.06, (now - previousFrame) / 1000);
+function renderFrame(now) {
+  const dt = T.MathUtils.clamp((now - previousFrame) / 1000, 0, .06);
   previousFrame = now;
   const time = now / 1000;
+  audio.update(time);
+  if (document.body.classList.contains('editor-keyboard')) return;
   nextTour(now);
   updateTravel(now);
   if (sailing) steer(time, dt);
   else if (!travel) controls.update(dt);
   world.tick(time, dt, camera, hovered);
-  audio.update(time);
   overlayPositions();
   world.renderer.render(world.scene, camera);
-});
+}
+
+function updateAnimation() {
+  previousFrame = performance.now();
+  world.renderer.setAnimationLoop(document.hidden ? null : renderFrame);
+}
+document.addEventListener('visibilitychange', updateAnimation);
+updateAnimation();

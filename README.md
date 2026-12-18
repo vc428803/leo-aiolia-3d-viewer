@@ -32,6 +32,8 @@
 
 ## 靜態部署
 
-GitHub Pages 直接從 `main` 發布。靜態網站需要 `index.html`、`island.bundle.js` 和 `leo-aiolia.glb`，獨立角色檢視器位於 `character.html`。
+GitHub Pages 直接從 `main` 發布。動態島、角色檢視器與離線版載入 `leo-aiolia-web.glb`。這份輕量副本保留模型幾何，以 1536 px 色彩貼圖、1280 px 法線貼圖和 1024 px 金屬度／粗糙度貼圖降低傳輸量。角色檢視器提供下載原始的 `leo-aiolia.glb`。
+
+執行 `npm run optimize:model` 可從原始 GLB 再生輕量副本。用 `npm run verify:worksheet -- --local --benchmark` 可在本機用 Chrome 量測桌面與手機尺寸的繪圖呼叫次數、畫格率和模型傳輸量。
 
 `leo-aiolia-meshy-front.png` 是生成模型所用的正面參考圖。角色出自《聖鬥士星矢》，此專案為非官方展示。

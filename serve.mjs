@@ -9,6 +9,7 @@ const files = new Map([
   ['/character.html', ['character.html', 'text/html; charset=utf-8']],
   ['/island.bundle.js', ['island.bundle.js', 'text/javascript; charset=utf-8']],
   ['/leo-aiolia.glb', ['leo-aiolia.glb', 'model/gltf-binary']],
+  ['/leo-aiolia-web.glb', ['leo-aiolia-web.glb', 'model/gltf-binary']],
 ]);
 
 const server = createServer(async (request, response) => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,8 @@ const argumentsList = process.argv.slice(2);
 const sidebarOnly = argumentsList.includes('--sidebar');
 const guideOnly = argumentsList.includes('--guide');
 const onboardingOnly = argumentsList.includes('--onboarding');
-const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide', '--onboarding'].includes(value));
+const benchmarkOnly = argumentsList.includes('--benchmark');
+const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide', '--onboarding', '--benchmark'].includes(value));
 const sidebarCase = 'Responsive editor with portrait preview, landscape sidebar and keyboard-safe fields';
 const guideCase = 'Teacher walkthrough: twelve prompts, scene demos, mobile navigation, and isolated export';
 const onboardingCase = 'First-visit walkthrough, dismiss and replay, real targets and mobile positioning';
@@ -33,6 +34,19 @@ async function until(label, check, timeout = 20000) {
     await delay(120);
   }
   throw new Error('Timeout: ' + label);
+}
+
+async function htmlComplete(path) {
+  const file = await open(path);
+  try {
+    const { size } = await file.stat();
+    if (size < 128) return false;
+    const tail = Buffer.alloc(128);
+    await file.read(tail, 0, tail.length, size - tail.length);
+    return tail.toString().trimEnd().endsWith('</html>');
+  } finally {
+    await file.close();
+  }
 }
 
 function debuggerSocket(url) {
@@ -70,13 +84,25 @@ function debuggerSocket(url) {
 const observe = `
 (() => {
   const audit = window.audit = { audio: { context: [], sources: [], gains: [], tones: [] } };
+  if (${benchmarkOnly}) {
+    for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+      const draw = WebGL2RenderingContext.prototype[method];
+      WebGL2RenderingContext.prototype[method] = function(...args) {
+        if (audit.sampling) audit.sampling.draws++;
+        return draw.apply(this, args);
+      };
+    }
+  }
   const hook = window.__THREE_DEVTOOLS__ = new EventTarget();
   hook.addEventListener('observe', ({ detail }) => {
     if (detail.isScene) return;
     if (!detail.domElement || typeof detail.render !== 'function') return;
     const render = detail.render;
     detail.render = function(scene, camera) {
+      const sample = audit.sampling;
+      if (sample) sample.draws = 0;
       const result = render.call(this, scene, camera);
+      if (sample) sample.frames.push({ time: performance.now(), draws: sample.draws, triangles: this.info.render.triangles });
       if (this.domElement.isConnected) Object.assign(audit, { scene, camera, renderer: this });
       return result;
     };
@@ -203,7 +229,8 @@ try {
     return { run, call, load, screenshot, errors, network, close: () => browser.send('Target.disposeBrowserContext', { browserContextId }) };
   }
 
-  for (const [mode, url] of [['online', publicUrl], ['offline', pathToFileURL(submission).href]]) {
+  const targets = benchmarkOnly ? [['online', publicUrl]] : [['online', publicUrl], ['offline', pathToFileURL(submission).href]];
+  for (const [mode, url] of targets) {
     const directory = join(out, mode);
     await mkdir(directory);
     const page = await tab(mode === 'offline', directory);
@@ -242,6 +269,37 @@ try {
     }
 
     try {
+      if (benchmarkOnly) {
+        report.benchmarks = [];
+        await page.call('Network.setCacheDisabled', { cacheDisabled: true });
+        for (const [name, width, height, deviceScaleFactor, mobile] of [
+          ['desktop', 1280, 800, 1, false],
+          ['mobile', 390, 844, 3, true],
+        ]) {
+          await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile });
+          await page.call('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+          await page.load(url);
+          if (await run('!document.querySelector("#onboarding").hidden')) await click('#onboarding-dismiss');
+          await delay(1700);
+          await run('audit.sampling = { frames: [], draws: 0 }');
+          await delay(3400);
+          const result = await run(`(() => {
+            const frames = audit.sampling.frames;
+            audit.sampling = null;
+            const middle = key => [...frames].sort((a, b) => a[key] - b[key])[Math.floor(frames.length / 2)][key];
+            if (frames.length < 3) return { frames: frames.length };
+            return { frames: frames.length, fps: +(1000 * (frames.length - 1) / (frames.at(-1).time - frames[0].time)).toFixed(2),
+              drawCalls: middle('draws'), triangles: middle('triangles'),
+              pixels: audit.renderer.domElement.width * audit.renderer.domElement.height,
+              modelBytes: performance.getEntriesByType('resource').filter(resource => /\\.glb(?:$|\\?)/.test(resource.name)).reduce((sum, resource) => sum + resource.encodedBodySize, 0) };
+          })()`);
+          assert.ok(result.frames >= 3, JSON.stringify(result));
+          report.benchmarks.push({ name, ...result });
+          console.log(JSON.stringify(report.benchmarks.at(-1)));
+          await page.screenshot('benchmark-' + name);
+        }
+        continue;
+      }
       await page.load(url);
       const startsWithGuide = await run('!document.querySelector("#guide").hidden');
       if (startsWithGuide) await click('#guide-close');
@@ -342,6 +400,7 @@ try {
         await panel('islands');
         await delay(1300);
         const before = await run('audit.camera.quaternion.toArray()');
+        const untouched = await run('helpers.group("leo").uuid');
         await press('新增島嶼');
         custom = await pointId();
         assert.ok(custom && !['leo', 'beacon'].includes(custom));
@@ -350,6 +409,7 @@ try {
         const id = JSON.stringify(custom);
         const island = await run(`(() => {const g=helpers.group(${id});return [g.position.x,g.position.z,g.children[1].geometry.parameters.radiusTop,g.children[2].material.color.getHexString()]})()`);
         assert.deepEqual(island, [14,6,3.4,'547b67'], 'Scene geometry and material match the island controls');
+        assert.equal(await run('helpers.group("leo").uuid'), untouched, 'Editing another island does not recreate the hero island');
         const after = await run('audit.camera.quaternion.toArray()');
         assert.ok(Math.hypot(...after.map((value,i)=>value-before[i])) < .003, 'Panel input must not move the settled camera');
         assert.equal(await get('網頁標題'), '驗收島');
@@ -683,7 +743,7 @@ try {
       await check(12, 'Download and reopen edited standalone HTML in a new offline incognito context', async () => {
         await click('#export');
         const name = '學號_3D動態島.html';
-        await until('finished HTML download', async()=> (await readdir(directory)).includes(name) && (await stat(join(directory,name))).size>17_000_000);
+        await until('finished HTML download', async()=> (await readdir(directory)).includes(name) && await htmlComplete(join(directory,name)));
         const source = await readFile(join(directory,name),'utf8');
         const data = JSON.parse(source.match(/<script id="island-seed" type="application\/json">([^<]+)/)[1]);
         assert.equal(data.state.islands.length,3);
@@ -712,6 +772,18 @@ try {
       await check(12, 'No page errors; offline rendition makes no HTTP asset requests', async () => {
         assert.deepEqual(page.errors,[]);
         if (mode === 'offline') assert.deepEqual(page.network.filter(url=>/^https?:/.test(url)),[]);
+      });
+      if (mode === 'online') await check(12, 'Standalone character page displays the compact asset and downloads the original', async () => {
+        const characterPage = await tab(false);
+        try {
+          const previewUrl = new URL('character.html', publicUrl).href;
+          const opened = await characterPage.call('Page.navigate', { url: previewUrl });
+          assert.ok(!opened.errorText, opened.errorText);
+          await until('character preview loads', () => characterPage.run('document.querySelector("model-viewer")?.loaded === true'), 35000);
+          assert.ok(await characterPage.run('document.querySelector("model-viewer").src.endsWith("leo-aiolia-web.glb")'));
+          assert.ok(await characterPage.run('document.querySelector("a[download]").href.endsWith("leo-aiolia.glb")'));
+          assert.deepEqual(characterPage.errors, []);
+        } finally { await characterPage.close(); }
       });
       await check(12, guideCase, async () => {
         if (mode === 'offline') assert.equal(startsWithGuide, false, 'Offline visits begin with operation help, not the assignment walkthrough');
@@ -825,7 +897,7 @@ try {
         const name = await until('download from teacher guide', async () => {
           for (const file of (await readdir(directory)).filter(name => name.endsWith('.html'))) {
             const details = await stat(join(directory,file));
-            if (details.size > 17_000_000 && details.mtimeMs !== priorFiles.get(file)) return file;
+            if (details.mtimeMs !== priorFiles.get(file) && await htmlComplete(join(directory,file))) return file;
           }
           return false;
         });

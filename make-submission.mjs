@@ -10,7 +10,7 @@ const directory = new URL('./island-submission/', import.meta.url);
 const [html, bundle, binary] = await Promise.all([
   readFile(new URL('./index.html', import.meta.url), 'utf8'),
   readFile(new URL('./island.bundle.js', import.meta.url), 'utf8'),
-  readFile(new URL('./leo-aiolia.glb', import.meta.url)),
+  readFile(new URL('./leo-aiolia-web.glb', import.meta.url)),
 ]);
 const model = 'data:model/gltf-binary;base64,' + binary.toString('base64');
 const draftId = createHash('sha256').update(html).update(bundle).update(binary).digest('hex').slice(0, 16);
