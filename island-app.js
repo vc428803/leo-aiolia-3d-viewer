@@ -72,7 +72,7 @@ function restore() {
 }
 
 let state = restore();
-let editing = exported?.editor === true || lesson < 6;
+let editing = exported?.editor === true || lesson < 6 || (!exported && new URLSearchParams(location.search).get('edit') === '1');
 let tab = 'islands';
 let selected = state.islands[0]?.id;
 let selectedDecor;
@@ -830,7 +830,8 @@ document.querySelectorAll('[data-tab]').forEach(button => button.addEventListene
 function updateMode() {
   hovered = undefined;
   $('editor').hidden = !editing;
-  $('mode').textContent = editing ? '訪客預覽' : '編輯模式';
+  $('mode').setAttribute('aria-expanded', String(editing));
+  $('mode-label').textContent = editing ? '返回訪客' : '開啟編輯器';
   if (editing) {
     stopTour();
     if (sailing) { stopSailing(); overview(); }
@@ -841,10 +842,13 @@ function updateMode() {
   $('tour').hidden = editing || lesson < 9;
   $('sail').hidden = editing || lesson < 10;
 }
-$('mode').addEventListener('click', () => {
-  editing = !editing;
+function toggleEditor(open) {
+  editing = open;
   updateMode();
-});
+  $(editing ? 'close-editor' : 'mode').focus({ preventScroll: true });
+}
+$('mode').addEventListener('click', () => toggleEditor(!editing));
+$('close-editor').addEventListener('click', () => toggleEditor(false));
 $('editor').addEventListener('pointerdown', holdEditorCamera);
 $('editor').addEventListener('focusin', holdEditorCamera);
 $('close-info').addEventListener('click', closeInfo);
@@ -907,6 +911,7 @@ $('export').addEventListener('click', async () => {
 window.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   if (key === 'escape') {
+    if (editing && lesson >= 6) { toggleEditor(false); return; }
     if (sailing) { stopSailing(); overview(); }
     else { stopTour(); closeInfo(); }
   }
@@ -939,6 +944,7 @@ overview(true);
 document.querySelector('[data-tab=world]').hidden = lesson < 4;
 document.querySelector('[data-tab=routes]').hidden = lesson < 5;
 $('mode').hidden = lesson < 6;
+$('close-editor').hidden = lesson < 6;
 $('sound').hidden = lesson < 7;
 $('radar').hidden = lesson < 9;
 $('undo').hidden = $('redo').hidden = lesson < 11;

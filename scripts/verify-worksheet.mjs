@@ -7,10 +7,13 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const address = process.argv[2] || 'https://vc428803.github.io/leo-aiolia-3d-viewer/';
+const argumentsList = process.argv.slice(2);
+const sidebarOnly = argumentsList.includes('--sidebar');
+const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => value !== '--sidebar');
+const sidebarCase = 'Editor toggle and usable sidebar on desktop and narrow screens';
 const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
 const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
-const submission = resolve(process.argv[3] || 'island-submission/學號_3D動態島.html');
+const submission = resolve(inputFile || 'island-submission/學號_3D動態島.html');
 const through = Number(process.env.WORKSHEET_THROUGH ?? 12);
 const chromePath = process.env.CHROME_BINARY || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const out = await mkdtemp(join(tmpdir(), 'island-worksheet-'));
@@ -221,7 +224,7 @@ try {
     let custom;
 
     async function check(level, name, action) {
-      if (level > through) return;
+      if (level > through || (sidebarOnly && name !== sidebarCase)) return;
       try {
         await action();
         report.cases.push({ mode, level, name, pass: true });
@@ -389,6 +392,52 @@ try {
         await cursor('mouseMoved',750,375,{buttons:1});
         await cursor('mouseReleased',750,375,{button:'left',clickCount:1});
         await until('post-flight orbit', async () => (await run('document.querySelector("#bearing").style.transform')) !== bearing);
+      });
+      await check(6, sidebarCase, async () => {
+        await visit();
+        try {
+          for (const [width, height] of [[1280, 800], [390, 844], [320, 620]]) {
+            await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
+            assert.equal(await run('document.querySelector("#mode").getAttribute("aria-expanded")'), 'false');
+            await click('#mode');
+            await panel('islands');
+            const layout = await statement(`
+              const editor = h.id('editor');
+              const panel = editor.getBoundingClientRect();
+              const stage = h.id('viewport').getBoundingClientRect();
+              const footer = editor.querySelector('.panel-footer').getBoundingClientRect();
+              const close = h.id('close-editor').getBoundingClientRect();
+              return {
+                expanded: h.id('mode').getAttribute('aria-expanded'),
+                visible: !editor.hidden && panel.width > 200 && panel.top >= 0 && panel.bottom <= innerHeight + 1,
+                rightAligned: Math.abs(panel.right - innerWidth) < 2,
+                besideStage: Math.abs(panel.left - stage.right) < 2,
+                overlaysStage: panel.top === stage.top && panel.left < stage.right,
+                fieldsScrollable: h.id('fields').scrollHeight > h.id('fields').clientHeight,
+                closeReachable: document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2)?.id === 'close-editor',
+                footerVisible: footer.bottom <= innerHeight + 1 && footer.top > panel.top,
+              };
+            `);
+            assert.equal(layout.expanded, 'true');
+            assert.ok(layout.visible && layout.rightAligned && layout.closeReachable && layout.footerVisible);
+            if (width >= 800) assert.ok(layout.besideStage);
+            else assert.ok(layout.overlaysStage && layout.fieldsScrollable);
+            if (width === 390) await page.screenshot(mode + '-narrow-editor');
+            await click('#close-editor');
+            assert.ok(await run('document.querySelector("#editor").hidden && document.activeElement.id === "mode"'));
+          }
+          if (mode === 'online') {
+            const direct = await tab(false);
+            try {
+              const directUrl = new URL(publicUrl);
+              directUrl.searchParams.set('edit', '1');
+              await direct.load(directUrl.href);
+              assert.equal(await direct.run('document.querySelector("#mode").getAttribute("aria-expanded")'), 'true');
+            } finally { await direct.close(); }
+          }
+        } finally {
+          await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        }
       });
 
       await check(7, 'Web Audio switch, sea signal, three weather tracks and click chime', async () => {

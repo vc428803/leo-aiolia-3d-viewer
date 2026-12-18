@@ -6,14 +6,15 @@
 <title>獅子座群島｜3D 動態島</title>
 <style>
 :root{color-scheme:dark;font-family:"Microsoft JhengHei",system-ui,sans-serif;color:#f3ede0;background:#0d2430;--ink:#f3ede0;--muted:#a9bac0;--gold:#f5c880;--edge:#9ac5d02d;--panel:#112630;--glass:#102731e8}
-*{box-sizing:border-box}body{margin:0}button,a,input,select,textarea{font:inherit}button,a{touch-action:manipulation}
+*{box-sizing:border-box}body{margin:0;display:flex;flex-direction:column;height:100dvh}button,a,input,select,textarea{font:inherit}button,a{touch-action:manipulation}
 button,.button{border:1px solid var(--edge);border-radius:8px;color:var(--ink);background:#ffffff0b;padding:8px 12px;cursor:pointer;white-space:nowrap;text-decoration:none}
 button:hover,.button:hover{background:#ffffff20}button[aria-pressed=true],.primary{background:var(--gold);border-color:var(--gold);color:#263237;font-weight:700}button[aria-pressed=true]:hover,.primary:hover{background:#ffd99e}
 button:disabled{opacity:.36;cursor:default}:focus-visible{outline:2px solid var(--gold);outline-offset:2px}[hidden]{display:none!important}
-header{height:68px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--edge);background:#0c202a;position:relative;z-index:3}
+header{height:68px;flex:none;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--edge);background:#0c202a;position:relative;z-index:3}
 .brand{display:flex;align-items:center;gap:12px;color:var(--ink);text-decoration:none;font-weight:700;letter-spacing:.06em}.symbol{display:grid;place-items:center;width:34px;height:34px;color:var(--gold);border:1px solid #f5c88065;border-radius:50%;font-size:1.25rem}
-.row,.toolbar{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.toolbar{justify-content:flex-end}
-main{height:calc(100dvh - 68px);min-height:540px;display:grid;grid-template-columns:minmax(0,1fr) auto}
+.row,.toolbar,.header-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.toolbar,.header-actions{justify-content:flex-end}
+#mode{display:inline-flex;align-items:center;gap:7px}
+main{flex:1;min-height:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto}
 .stage{position:relative;isolation:isolate;min-width:0;overflow:hidden;background:linear-gradient(165deg,#c9bfa8,#70949e 54%,#205567)}
 #viewport,#viewport canvas{position:absolute;inset:0;width:100%;height:100%;display:block}#viewport canvas{touch-action:none}
 .intro{position:absolute;z-index:2;top:28px;left:30px;pointer-events:none;text-shadow:0 2px 16px #183742bb}
@@ -25,13 +26,21 @@ main{height:calc(100dvh - 68px);min-height:540px;display:grid;grid-template-colu
 .help{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:1;color:#fff3dd;text-shadow:0 1px 8px #132b35;font-size:.78rem;white-space:nowrap;pointer-events:none}
 .status{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);z-index:3;padding:11px 16px;border-radius:8px;background:var(--glass);text-align:center}.notice{position:absolute;z-index:4;top:15px;left:50%;transform:translateX(-50%);background:var(--glass);padding:8px 12px;border-radius:8px;color:var(--gold);text-align:center}
 aside{width:322px;background:var(--panel);border-left:1px solid var(--edge);display:flex;flex-direction:column;min-height:0}
-.panel-head{padding:16px 16px 12px;border-bottom:1px solid var(--edge)}.panel-head h2{font-size:1rem;margin:0 0 10px}.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.tabs button{padding-inline:5px}#fields{padding:14px 16px 20px;overflow:auto;min-height:0}#fields h3{font-size:.78rem;color:var(--gold);margin:14px 0 7px;letter-spacing:.08em}#fields h3:first-child{margin-top:0}label{display:grid;gap:4px;font-size:.74rem;color:var(--muted);min-width:0}
+.panel-head{flex:none;padding:14px 16px 12px;border-bottom:1px solid var(--edge)}.panel-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.panel-title h2{font-size:1rem;margin:0}.panel-title button{padding:5px 9px;font-size:.8rem}.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.tabs button{padding-inline:5px}#fields{flex:1;min-height:0;padding:14px 16px 20px;overflow:auto;overscroll-behavior:contain}#fields h3{font-size:.78rem;color:var(--gold);margin:14px 0 7px;letter-spacing:.08em}#fields h3:first-child{margin-top:0}label{display:grid;gap:4px;font-size:.74rem;color:var(--muted);min-width:0}
 input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border-radius:6px;background:#0b212c;color:var(--ink);padding:7px;min-height:34px}input[type=color]{padding:3px}input[type=range]{accent-color:var(--gold);padding:0}input[type=checkbox]{width:auto;min-height:0;accent-color:var(--gold)}textarea{resize:vertical}.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.stack{display:grid;gap:7px}.check{display:flex;align-items:center;gap:6px}
-.panel-footer{border-top:1px solid var(--edge);padding:10px 16px;margin-top:auto;display:flex;justify-content:space-between;gap:6px}.danger{color:#fccab9}.empty{color:var(--muted);font-size:.8rem}
+.panel-footer{flex:none;border-top:1px solid var(--edge);padding:10px 16px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}.danger{color:#fccab9}.empty{color:var(--muted);font-size:.8rem}
 .route-issue{font-size:.8rem;line-height:1.45;margin:8px 0}
 .helm{display:none;position:absolute;right:12px;bottom:17px;z-index:2;grid-template-columns:repeat(3,38px);gap:4px}.helm button{background:var(--glass);padding:7px;touch-action:none}.helm button:first-child{grid-column:2}.helm button:nth-child(2){grid-column:1}.helm button:nth-child(3){grid-column:2}.helm button:nth-child(4){grid-column:3}
 @media(pointer:coarse){.helm:not([hidden]){display:grid}.stage:has(.helm:not([hidden])) .info{bottom:104px}.stage:has(.helm:not([hidden])) .help{display:none}}
-@media(max-width:800px){header{height:auto;min-height:60px;padding:9px 13px}.brand{font-size:.83rem}.symbol{width:28px;height:28px}.toolbar button{padding:6px 8px;font-size:.74rem}main{height:auto;min-height:calc(100dvh - 60px);grid-template-columns:minmax(0,1fr)}.stage{height:calc(100svh - 65px);min-height:430px}.intro{top:19px;left:16px}aside{width:100%;max-height:560px;border-left:0;border-top:1px solid var(--edge)}#radar{left:12px;bottom:13px;width:110px}.info{right:12px;bottom:13px;width:min(260px,calc(100% - 135px));padding:12px}.info p{font-size:.8rem}.help{bottom:9px;left:auto;right:10px;transform:none;font-size:.65rem}.stage:has(.info:not([hidden])) .help{display:none}}
+@media(max-width:800px){
+  header{display:grid;grid-template-columns:minmax(0,1fr) auto;height:auto;min-height:60px;padding:9px 13px;gap:7px 11px}
+  .header-actions{display:contents}.toolbar{grid-column:1/-1;grid-row:2;justify-content:flex-start}.toolbar button{padding:6px 8px;font-size:.74rem}
+  #mode{grid-area:1/2;padding:7px 10px;font-size:.83rem}.brand{font-size:.83rem}.symbol{width:28px;height:28px}
+  main{grid-template-columns:minmax(0,1fr)}.intro{top:19px;left:16px}
+  aside{position:absolute;inset:0 0 0 auto;z-index:2;width:min(340px,calc(100% - 20px));box-shadow:-10px 0 28px #07151f80}
+  .panel-footer{padding-inline:10px}.panel-footer button{padding-inline:8px}
+  #radar{left:12px;bottom:13px;width:110px}.info{right:12px;bottom:13px;width:min(260px,calc(100% - 135px));padding:12px}.info p{font-size:.8rem}.help{bottom:9px;left:auto;right:10px;transform:none;font-size:.65rem}.stage:has(.info:not([hidden])) .help{display:none}
+}
 .brand{white-space:nowrap}
 </style>
 <script id="island-seed" type="application/json"></script>
@@ -40,13 +49,18 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <body>
 <header>
 <a class="brand" href="" aria-label="獅子座群島首頁"><span class="symbol" aria-hidden="true">♌︎</span>獅子座群島</a>
+<div class="header-actions">
 <nav class="toolbar" aria-label="場景操作">
 <button id="sound" aria-pressed="false">音效</button>
 <button id="tour" aria-pressed="false">環島導覽</button>
 <button id="sail" aria-pressed="false">自由航海</button>
 <button id="overview">全景</button>
-<button id="mode" class="primary">編輯模式</button>
 </nav>
+<button id="mode" class="primary" aria-controls="editor" aria-expanded="false">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M14.5 5v14"/></svg>
+<span id="mode-label">開啟編輯器</span>
+</button>
+</div>
 </header>
 <main>
 <section class="stage" aria-label="3D 動態島場景">
@@ -67,8 +81,8 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <button data-steer="d" aria-label="右轉">→</button>
 </div>
 </section>
-<aside id="editor" aria-label="島嶼編輯器" hidden>
-<div class="panel-head"><h2>島嶼編輯器</h2><div class="tabs" aria-label="編輯分類">
+<aside id="editor" aria-labelledby="editor-title" hidden>
+<div class="panel-head"><div class="panel-title"><h2 id="editor-title">島嶼編輯器</h2><button id="close-editor" type="button" aria-label="關閉編輯器">關閉</button></div><div class="tabs" aria-label="編輯分類">
 <button data-tab="islands" aria-pressed="true">島嶼</button><button data-tab="world" aria-pressed="false">環境</button><button data-tab="routes" aria-pressed="false">航道</button>
 </div></div>
 <div id="fields"></div>
