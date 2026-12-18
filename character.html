@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>獅子座艾奧里亞｜3D 角色展示</title>
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.4.0/model-viewer.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, "Microsoft JhengHei", sans-serif;
+      color: #f8efdf;
+      background: #14110f;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1200px, 100% - 48px); margin: 0 auto; padding: 54px 0 32px; }
+    header { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+    p { margin: 0; }
+    .series { color: #e8ba6e; font-size: .85rem; letter-spacing: .12em; }
+    h1 { margin: 5px 0 0; font-size: clamp(2rem, 6vw, 3.75rem); font-weight: 680; line-height: 1.16; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, a, .file { font: inherit; }
+    button, .controls a, .file {
+      border: 1px solid #806341;
+      border-radius: 7px;
+      background: #272019;
+      color: #f8efdf;
+      text-decoration: none;
+      cursor: pointer;
+      padding: 9px 13px;
+    }
+    button:hover, .controls a:hover, .file:hover { background: #3e3021; }
+    button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 2px solid #ffd68e; outline-offset: 3px; }
+    .stage {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid #604b35;
+      border-radius: 18px;
+      background: radial-gradient(ellipse at 50% 35%, #4a3c30, #211b16 68%, #1a1613);
+    }
+    model-viewer { display: block; width: 100%; height: clamp(410px, 69svh, 800px); }
+    .status {
+      position: absolute;
+      inset: auto 12px 12px;
+      width: fit-content;
+      max-width: calc(100% - 24px);
+      margin-inline: auto;
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: #191510;
+      color: #f8efdf;
+      pointer-events: none;
+    }
+    footer { display: flex; align-items: center; gap: 14px; margin: 13px 2px 0; color: #d2c2ae; font-size: .9rem; }
+    footer[hidden], [hidden] { display: none; }
+    @media (max-width: 620px) {
+      main { width: calc(100% - 28px); padding-top: 26px; }
+      header { align-items: start; flex-direction: column; gap: 12px; }
+      footer { align-items: start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="series">聖鬥士星矢</p>
+        <h1>獅子座艾奧里亞</h1>
+      </div>
+      <div class="controls">
+        <a href="./">返回群島</a>
+        <button id="reset" type="button" disabled>重設視角</button>
+        <a href="./leo-aiolia.glb" download>下載 GLB</a>
+      </div>
+    </header>
+    <section class="stage" aria-label="3D 角色檢視器">
+      <model-viewer id="character"
+        alt="身穿獅子座黃金聖衣的艾奧里亞全身模型"
+        camera-controls touch-action="pan-y" interaction-prompt="none"
+        camera-orbit="0deg 85deg auto" field-of-view="32deg"
+        exposure="1.12" shadow-intensity="0.6">
+      </model-viewer>
+      <p class="status" id="status" role="status">正在載入 3D 模型…</p>
+    </section>
+    <footer>
+      <p>拖曳旋轉 · 滾輪或雙指縮放</p>
+      <label class="file" id="local-picker" hidden>選擇本機 GLB
+        <input id="local-file" type="file" accept=".glb,model/gltf-binary">
+      </label>
+    </footer>
+    <noscript><p>請啟用 JavaScript 以顯示 3D 模型。</p></noscript>
+  </main>
+  <script>
+    const viewer = document.querySelector('#character');
+    const status = document.querySelector('#status');
+    const reset = document.querySelector('#reset');
+    let modelUrl;
+
+    viewer.addEventListener('load', () => {
+      status.hidden = true;
+      reset.disabled = false;
+    });
+    viewer.addEventListener('error', () => {
+      status.textContent = '無法載入模型，請確認 GLB 檔案或重新整理頁面。';
+      status.hidden = false;
+      reset.disabled = true;
+    });
+    reset.addEventListener('click', () => {
+      viewer.cameraTarget = 'auto auto auto';
+      viewer.cameraOrbit = '0deg 85deg auto';
+      viewer.fieldOfView = '32deg';
+      viewer.jumpCameraToGoal();
+    });
+
+    if (location.protocol === 'file:') {
+      document.querySelector('#local-picker').hidden = false;
+      status.textContent = '請選擇同資料夾的 leo-aiolia.glb。';
+      document.querySelector('#local-file').addEventListener('change', (event) => {
+        const [file] = event.target.files;
+        if (!file) return;
+        if (modelUrl) URL.revokeObjectURL(modelUrl);
+        modelUrl = URL.createObjectURL(file);
+        status.textContent = '正在載入 3D 模型…';
+        status.hidden = false;
+        reset.disabled = true;
+        viewer.src = modelUrl;
+      });
+    } else {
+      viewer.setAttribute('src', './leo-aiolia.glb');
+    }
+
+    window.addEventListener('load', () => {
+      if (customElements.get('model-viewer')) return;
+      status.textContent = '無法載入 3D 檢視器，請確認網路連線後重新整理。';
+    });
+  </script>
+</body>
+</html>

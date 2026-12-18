@@ -6,6 +6,8 @@ import { pipeline } from 'node:stream';
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/character.html', ['character.html', 'text/html; charset=utf-8']],
+  ['/island.bundle.js', ['island.bundle.js', 'text/javascript; charset=utf-8']],
   ['/leo-aiolia.glb', ['leo-aiolia.glb', 'model/gltf-binary']],
 ]);
 
