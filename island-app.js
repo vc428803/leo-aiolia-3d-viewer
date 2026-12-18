@@ -14,7 +14,7 @@ const pageOptions = new URLSearchParams(location.search);
 const bundleSource = document.currentScript?.textContent;
 const storageKey = exported
   ? 'leo-aiolia-' + (exported.editor ? 'lesson-' + lesson : 'export-' + (exported.draftId ?? 'legacy') + ':' + location.pathname)
-  : 'leo-aiolia-islands-v1';
+  : pageOptions.get('draft') === 'previous' ? 'leo-aiolia-islands-v1' : 'leo-aiolia-islands-v2';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const assetUrl = new URL('./leo-aiolia-web.glb', document.baseURI).href;
 const heroBytes = fetchAsset(exported?.model ?? assetUrl).then(response => response.arrayBuffer());
@@ -42,8 +42,8 @@ const initial = {
       ],
     },
     {
-      id: 'beacon', x: 9.4, z: -4.4, radius: 2.9, color: '#70926e', hero: false,
-      title: '晨星燈塔', desc: '群島的航海地標。入夜後，暖光為往返的小船指引方向。', url: '',
+      id: 'beacon', x: 20.8, z: -10.4, radius: 2.9, color: '#a8987a', hero: false,
+      title: '白羊宮', desc: '黃道第一宮。島上的燈塔在夜間引導獅子宮與白羊宮之間的渡船。', url: '',
       building: { type: 'tower', x: -.18, z: -.24, color: '#d8c6a7', size: 1.05, angle: 0 },
       decor: [
         { id: 'tree-c', type: 'tree', x: -1.47, z: .60, size: 1.1 },
@@ -53,33 +53,42 @@ const initial = {
     },
   ],
   floats: [
-    { id: 'buoy-a', type: 'buoy', x: 5.4, z: 2.32 },
-    { id: 'buoy-b', type: 'buoy', x: -3.65, z: 5 },
-    { id: 'reef-a', type: 'reef', x: 5.75, z: -4.5 },
+    { id: 'buoy-a', type: 'buoy', x: 6.2, z: -1.3 },
+    { id: 'buoy-b', type: 'buoy', x: 16.8, z: -7.2 },
+    { id: 'reef-a', type: 'reef', x: -5.75, z: -4.5 },
   ],
   routes: [{ id: 'ferry', from: 'leo', to: 'beacon', type: 'boat' }],
 };
 
 const satellites = [
-  ['east', '東方石台'], ['dawn', '曙光石台'], ['south', '南方石台'],
-  ['west', '西方石台'], ['tide', '潮汐石台'], ['north', '北方石台'],
+  ['taurus', '金牛宮', '#a58a67', 'bridge'],
+  ['gemini', '雙子宮', '#9e9ca7', 'boat'],
+  ['cancer', '巨蟹宮', '#829b97', 'bridge'],
+  ['virgo', '處女宮', '#b4a27d', 'bridge'],
+  ['libra', '天秤宮', '#a8906a', 'boat'],
+  ['scorpio', '天蠍宮', '#a1867a', 'bridge'],
+  ['sagittarius', '射手宮', '#a19c79', 'boat'],
+  ['capricorn', '山羊宮', '#98978e', 'bridge'],
+  ['aquarius', '水瓶宮', '#829aa5', 'boat'],
+  ['pisces', '雙魚宮', '#a4959e', 'bridge'],
 ];
 if (Object.keys(terrainAssets).length) {
   initial.world.time = 'day';
   initial.islands[0].terrain = 'main';
   initial.islands[1].terrain = 'satellite';
-  initial.routes[0].type = 'bridge';
   const start = Math.atan2(initial.islands[1].z, initial.islands[1].x);
   const distance = Math.hypot(initial.islands[1].x, initial.islands[1].z);
-  for (const [index, [id, title]] of satellites.entries()) {
-    const angle = start + (index + 1) * Math.PI * 2 / 7;
+  for (const [index, [id, title, color, type]] of satellites.entries()) {
+    const angle = start + (index + 1) * Math.PI * 2 / (satellites.length + 1);
+    const orbit = distance + (index % 3 - 1) * .85;
     initial.islands.push({
-      id, title, x: Number((Math.cos(angle) * distance).toFixed(2)),
-      z: Number((Math.sin(angle) * distance).toFixed(2)), radius: 2.18,
-      color: '#b5a28b', hero: false, terrain: 'satellite', desc: '沿著石橋可返回獅子宮。', url: '',
+      id, title, x: Number((Math.cos(angle) * orbit).toFixed(2)),
+      z: Number((Math.sin(angle) * orbit).toFixed(2)), radius: 2.18,
+      color, hero: false, terrain: 'satellite',
+      desc: type === 'bridge' ? '跨過石橋可返回中央的獅子宮。' : '與中央獅子宮之間有渡船往返。', url: '',
       building: { type: 'none', x: 0, z: 0, color: '#d8c6a7', size: 1, angle: 0 }, decor: [],
     });
-    initial.routes.push({ id: 'bridge-' + id, from: 'leo', to: id, type: 'bridge' });
+    initial.routes.push({ id: 'route-' + id, from: 'leo', to: id, type });
   }
 }
 
@@ -442,9 +451,20 @@ function startSailing() {
   travel = null;
   controls.enabled = false;
   world.player.visible = true;
-  const home = state.islands[0];
-  world.player.position.set(home?.x ?? 0, 0, home ? home.z + home.radius + 4 : 6);
-  world.player.rotation.y = Math.PI;
+  const home = state.islands.find(island => island.hero) ?? state.islands[0];
+  const route = state.routes.find(item => item.type === 'boat' && (item.from === home?.id || item.to === home?.id)
+    && !world.routeIssues.has(item.id));
+  const destination = state.islands.find(island => island.id === (route?.from === home?.id ? route?.to : route?.from));
+  if (home && destination) {
+    const heading = new T.Vector2(destination.x - home.x, destination.z - home.z).normalize();
+    const clearance = Math.min(home.radius + 2.3, Math.hypot(destination.x - home.x, destination.z - home.z) / 2);
+    const lane = clearance > home.radius + 1 ? 1.25 : 0;
+    world.player.position.set(home.x + heading.x * clearance - heading.y * lane, 0, home.z + heading.y * clearance + heading.x * lane);
+    world.player.rotation.y = Math.atan2(heading.x, heading.y);
+  } else {
+    world.player.position.set(home?.x ?? 0, 0, home ? home.z + home.radius + 4 : 6);
+    world.player.rotation.y = Math.PI;
+  }
   sailing = { speed: 0, near: null };
   $('sail').setAttribute('aria-pressed', 'true');
   $('helm').hidden = false;

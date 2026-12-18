@@ -476,7 +476,7 @@ export class IslandWorld {
     this.sun.position.set(-12, 18, 10);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(this.mobileQuery.matches ? 1024 : 2048);
-    Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: .5, far: 60 });
+    Object.assign(this.sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: .5, far: 68 });
     this.sun.shadow.normalBias = .038;
     this.sun.shadow.bias = -.00015;
     this.scene.add(this.ambient, this.sun);
@@ -505,6 +505,7 @@ export class IslandWorld {
     this.effects.add(this.fireflies, this.snow, this.rain);
     this.birds = Array.from({ length: stage >= 3 ? 6 : 0 }, () => makeBird(this.scene));
     this.player = boat(this.effects);
+    this.player.userData.playerBoat = true;
     this.player.visible = false;
     this.wake = particles(40, 0xffffff, .23, glow);
     this.effects.add(this.wake);
@@ -696,11 +697,19 @@ export class IslandWorld {
       }
       return;
     }
-    const start = new T.Vector3(water.a.x, SURFACE, water.a.y);
-    const end = new T.Vector3(water.b.x, SURFACE, water.b.y);
-    const angle = Math.atan2(water.direction.x, water.direction.y);
     const flying = item.type === 'air';
-    this.transports.push({ start, end, angle, flying, object: boat(this.routeLayer, flying) });
+    const clearance = Math.min(1.15, water.gap * .23);
+    const { direction } = water;
+    const departure = water.a.clone().addScaledVector(direction, clearance);
+    const arrival = water.b.clone().addScaledVector(direction, -clearance);
+    const start = new T.Vector3(departure.x, SURFACE, departure.y);
+    const end = new T.Vector3(arrival.x, SURFACE, arrival.y);
+    const angle = Math.atan2(direction.x, direction.y);
+    const crossing = Math.max(3.4, start.distanceTo(end) / (flying ? 3.7 : 2.25));
+    const offset = item.id === 'ferry' ? 0 : (angle / Math.PI + 1) * .45;
+    const object = boat(this.routeLayer, flying);
+    object.userData.routeId = item.id;
+    this.transports.push({ start, end, angle, crossing, offset, flying, object });
   }
 
   updateBridge(bridge) {
@@ -791,11 +800,15 @@ export class IslandWorld {
       floater.rotation.z = Math.sin(time * waveSpeed * 1.6 + floater.position.x) * .13;
     }
     for (const item of this.transports) {
-      const phase = time * .55;
-      item.object.position.copy(item.start).lerp(item.end, .5 - Math.cos(phase) * .41);
+      item.departed ??= time;
+      const leg = (time - item.departed) / item.crossing + item.offset;
+      const fraction = leg % 1;
+      const eased = fraction * fraction * (3 - 2 * fraction);
+      const returning = Math.floor(leg) % 2 !== 0;
+      item.object.position.copy(item.start).lerp(item.end, returning ? 1 - eased : eased);
       const { x, z } = item.object.position;
       item.object.position.y = item.flying ? 2.7 + .22 * Math.sin(time * 1.6) : this.waterAt(x, z, time);
-      item.object.rotation.y = item.angle + (Math.sin(phase) < 0 ? Math.PI : 0);
+      item.object.rotation.y = item.angle + (returning ? Math.PI : 0);
     }
     this.birds.forEach(({ bird, wings }, i) => {
       const source = entries[i % Math.max(1, entries.length)]?.island;
