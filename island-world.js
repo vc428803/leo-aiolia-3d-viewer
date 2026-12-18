@@ -662,23 +662,26 @@ export class IslandWorld {
     this.setRoutePreview(this.previewRoute);
   }
 
-  setRoutePreview(id) {
+  setRoutePreview(id, resume = false) {
     this.previewRoute = id;
     const route = this.transports.find(item => item.id === id) ?? this.transports[0];
-    if (this.vesselRoute === route) return;
+    const wasMoored = this.moored;
+    if (resume) this.moored = false;
+    if (this.vesselRoute === route && wasMoored === this.moored) return;
     this.vesselRoute = route;
     if (route) route.departed = undefined;
     this.updateVesselMode();
   }
 
-  setSailing(active) {
+  setSailing(active, moored = false) {
     this.sailing = active;
+    this.moored = moored;
     this.updateVesselMode();
   }
 
   updateVesselMode() {
-    const route = this.sailing ? undefined : this.vesselRoute;
-    this.player.visible = this.sailing || Boolean(route);
+    const route = this.sailing || this.moored ? undefined : this.vesselRoute;
+    this.player.visible = this.sailing || this.moored || Boolean(route);
     this.balloon.visible = Boolean(route?.flying);
     this.player.userData.routeId = route?.id;
     if (route) {
@@ -825,7 +828,10 @@ export class IslandWorld {
       floater.rotation.z = Math.sin(time * waveSpeed * 1.6 + floater.position.x) * .13;
     }
     const item = this.vesselRoute;
-    if (item && !this.sailing) {
+    if (this.moored) {
+      const { x, z } = this.player.position;
+      this.player.position.y = this.waterAt(x, z, time) + .07;
+    } else if (item && !this.sailing) {
       item.departed ??= time;
       const leg = (time - item.departed) / item.crossing;
       const fraction = leg % 1;

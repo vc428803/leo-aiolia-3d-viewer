@@ -667,6 +667,7 @@ try {
         await click('#sound');
         await until('analyser receives audio', () => run('audit.audio.context[0]?.state==="running" && audit.audio.sources.length===4 && helpers.power()>.0001'));
         await click('.map-dot');
+        await until('arrival chime', () => run('audit.audio.tones.length===3'), 25000);
         assert.equal(await run('audit.audio.tones.length'),3);
         await edit(); await panel('world');
         for (const [weather,index] of [['rain',2],['snow',3],['fog',4]]) {
@@ -703,19 +704,19 @@ try {
         await page.screenshot(mode+'-night');
       });
 
-      await check(9, 'Mini-map points and heading; jump to island and automatic tour', async () => {
+      await check(9, 'Mini-map points and heading; sail to island and automatic tour', async () => {
         await visit();
         assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
         assert.equal(await run('document.querySelector("#bearing").style.transform.includes("rotate")'),true);
         await click('.map-dot[aria-label="驗收島"]');
-        assert.equal(await run('document.querySelector("#info-title").textContent'),'驗收島');
+        await until('reach island selected on the map', () => run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="驗收島"'), 35000);
         assert.equal(await run('document.querySelector("#info-link").href'),'https://example.org/island');
         await click('#tour');
         for (const title of ['獅子宮','白羊宮','金牛宮']) await until('tour to '+title, () => run('document.querySelector("#info-title").textContent==='+JSON.stringify(title)),13000);
         await click('#tour');
       });
 
-      await check(10, 'Single vessel, manual sailing, and direct island landing from the water', async () => {
+      await check(10, 'Click an island from the boat and sail there without steering', async () => {
         await edit(); await panel('routes'); await set('通行方式','boat'); await visit();
         const vessel = await run('helpers.route("ferry").uuid');
         await click('#sail');
@@ -725,29 +726,31 @@ try {
         await key('keyDown','ArrowLeft');
         await until('arrow steering', async()=>Math.abs(await run('helpers.player().rotation.y')-before)>.13);
         await key('keyUp','ArrowLeft');
-        // Start again to approach the island along its centerline.
+        // Restart into the open water lane and click the actual 3D destination.
         await click('#sail'); await click('#sail');
+        await delay(1100);
         const boat = await run('helpers.player().position.toArray()');
         const camera = await run('audit.camera.position.toArray()');
-        await key('keyDown','w');
         try {
+          const [x,y] = await run('helpers.worldXY(20.8,1.1,-10.4)');
+          await cursor('mousePressed',x,y,{button:'left',clickCount:1});
+          await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
+          await until('automatic destination selected', () => run('helpers.id("help").textContent.includes("正在航向白羊宮")'));
           await until('moving boat and wake', () => run('helpers.points(40).visible'));
-          await until('arrival at Aries', () => run('!document.querySelector("#info").hidden && document.querySelector("#info-title").textContent==="白羊宮"'),23000);
+          assert.equal(await run('helpers.id("info").hidden'),true);
+          await until('arrival at Aries', () => run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="白羊宮" && helpers.id("sail").getAttribute("aria-pressed")==="false"'),30000);
           const arrival = await run('helpers.player().position.toArray()');
           assert.ok(Math.hypot(arrival[0]-boat[0],arrival[2]-boat[2])>10);
           assert.notDeepEqual(await run('audit.camera.position.toArray()'),camera);
           assert.ok(await run('helpers.points(40).geometry.attributes.position.version')>1);
           await page.screenshot(mode+'-sailing');
-          await key('keyUp','w');
-          const [x,y] = await run('helpers.worldXY(20.8,1.1,-10.4)');
-          await cursor('mousePressed',x,y,{button:'left',clickCount:1});
-          await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
-          await until('clicking the island leaves sailing', () => run('helpers.id("sail").getAttribute("aria-pressed")==="false" && helpers.id("info-title").textContent==="白羊宮"'));
-          assert.equal(await run('helpers.route("ferry").uuid'),vessel);
+          assert.equal(await run('helpers.player().uuid'),vessel);
+          await delay(1200);
+          const docked = await run('helpers.player().position.toArray()');
+          assert.deepEqual([docked[0],docked[2]],[arrival[0],arrival[2]]);
           await edit();
           assert.equal(await get('目前島嶼'),'beacon');
         } finally {
-          await key('keyUp','w');
           if (await run('helpers.id("sail").getAttribute("aria-pressed")==="true"')) await click('#sail');
           await edit(); await panel('routes'); await set('通行方式','bridge');
         }
@@ -796,7 +799,7 @@ try {
           assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),islandCount+1);
           assert.equal(await clean.run('helpers.find(n=>n.isPointLight).length'),6);
           await clean.run('document.querySelector(".map-dot[aria-label=驗收島]").click()');
-          assert.equal(await clean.run('document.querySelector("#info-title").textContent'),'驗收島');
+          await until('reach the selected island in the standalone HTML', () => clean.run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="驗收島"'),35000);
           await clean.run('document.querySelector("#sail").click()');
           assert.equal(await clean.run('document.querySelector("#sail").getAttribute("aria-pressed")'),'true');
           assert.deepEqual(clean.network.filter(url=>/^https?:/.test(url)),[]);

@@ -4,6 +4,7 @@ import { fitDecoration, IslandWorld, PLINTH } from './island-world.js';
 import { guideSteps } from './island-guide.js';
 import { createOnboarding } from './island-onboarding.js';
 import { terrainFiles } from './terrain-assets.mjs';
+import { planVoyage } from './island-navigation.js';
 
 const $ = id => document.getElementById(id);
 const originalHtml = '<!doctype html>\n' + document.documentElement.outerHTML;
@@ -392,10 +393,13 @@ function visit(id) {
 }
 function selectIsland(id) {
   stopTour();
-  if (sailing) stopSailing();
   selected = id;
   selectedDecor = undefined;
   tab = 'islands';
+  if (!editing && lesson >= 10 && (!guide || guide.index === 9)) {
+    sailTo(id);
+    return;
+  }
   if (editing) renderPanel();
   visit(id);
   audio.chime();
@@ -455,12 +459,25 @@ function toggleTour() {
 }
 $('tour').addEventListener('click', toggleTour);
 
-function startSailing() {
+const manualSailingHelp = '點選島嶼自動航行 · WASD／方向鍵手動駕船 · Esc 離開';
+
+function startSailing(fromCurrent = false) {
   stopTour();
   closeInfo();
   travel = null;
   controls.enabled = false;
+  const keepPosition = world.player.visible && !world.balloon.visible && (fromCurrent || world.moored);
   world.setSailing(true);
+  if (!keepPosition) placeBoatAtHarbor();
+  sailing = { speed: 0, near: null, voyage: null };
+  $('sail').setAttribute('aria-pressed', 'true');
+  $('helm').hidden = false;
+  $('help').textContent = manualSailingHelp;
+  canvas.focus({ preventScroll: true });
+  syncGuideButtons();
+}
+
+function placeBoatAtHarbor() {
   const home = state.islands.find(island => island.hero) ?? state.islands[0];
   const route = state.routes.find(item => item.type === 'boat' && (item.from === home?.id || item.to === home?.id)
     && !world.routeIssues.has(item.id));
@@ -475,17 +492,30 @@ function startSailing() {
     world.player.position.set(home?.x ?? 0, 0, home ? home.z + home.radius + 4 : 6);
     world.player.rotation.y = Math.PI;
   }
-  sailing = { speed: 0, near: null };
-  $('sail').setAttribute('aria-pressed', 'true');
-  $('helm').hidden = false;
-  $('help').textContent = 'WASD／方向鍵駕船 · 點選島嶼靠岸 · Esc 離開';
-  canvas.focus({ preventScroll: true });
-  syncGuideButtons();
 }
-function stopSailing() {
+
+function sailTo(id) {
+  const island = world.islands.get(id)?.island;
+  if (!island) return;
+  if (!sailing) startSailing(true);
+  closeInfo();
+  keys.clear();
+  const { x, z } = world.player.position;
+  const bridges = state.routes.filter(route => route.type === 'bridge' && !world.routeIssues.has(route.id))
+    .map(route => [route.from, route.to].map(key => {
+      const shore = world.islands.get(key).island;
+      return new T.Vector2(shore.x, shore.z);
+    }));
+  const path = planVoyage(new T.Vector2(x, z), id, state.islands, bridges);
+  sailing.voyage = path.length ? { id, path, next: 0 } : null;
+  $('help').textContent = path.length ? '正在航向' + (island.title || '未命名島嶼') + ' · Esc 取消' : manualSailingHelp;
+  if (!path.length) toast('找不到可通過的水道，請調整航向後再選擇島嶼。');
+}
+
+function stopSailing(moored = false) {
   sailing = undefined;
   keys.clear();
-  world.setSailing(false);
+  world.setSailing(false, moored);
   world.wake.visible = false;
   controls.enabled = true;
   $('sail').setAttribute('aria-pressed', 'false');
@@ -507,17 +537,58 @@ for (const button of document.querySelectorAll('[data-steer]')) {
   button.addEventListener('lostpointercapture', () => keys.delete(key));
 }
 
+function followVoyage(dt) {
+  const { id, path, next } = sailing.voyage;
+  const player = world.player;
+  const dx = path[next].x - player.position.x;
+  const dz = path[next].y - player.position.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance < .06) {
+    if (next + 1 < path.length) sailing.voyage.next++;
+    else {
+      stopSailing(true);
+      visit(id);
+      audio.chime();
+    }
+    return 0;
+  }
+  const angle = Math.atan2(dx, dz) - player.rotation.y;
+  const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+  player.rotation.y += T.MathUtils.clamp(turn, -2.8 * dt, 2.8 * dt);
+  const cruise = next + 1 === path.length ? T.MathUtils.clamp(distance * 2.2, .75, 7.2) : 7.2;
+  sailing.speed = T.MathUtils.damp(sailing.speed, Math.abs(turn) < .24 ? cruise : 0, 5, dt);
+  if (Math.abs(turn) < .24) {
+    const step = Math.min(distance, sailing.speed * dt) / distance;
+    player.position.x += dx * step;
+    player.position.z += dz * step;
+  }
+  return T.MathUtils.clamp(turn, -1, 1);
+}
+
 function steer(time, dt) {
   const player = world.player;
-  const forward = Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown'));
-  const turn = Number(keys.has('a') || keys.has('arrowleft')) - Number(keys.has('d') || keys.has('arrowright'));
-  sailing.speed = T.MathUtils.damp(sailing.speed, forward * 5.3, 3.6, dt);
-  player.rotation.y += turn * dt * 1.65;
+  if (sailing.voyage && keys.size) {
+    sailing.voyage = null;
+    $('help').textContent = manualSailingHelp;
+  }
+  const auto = Boolean(sailing.voyage);
+  let turn;
+  if (auto) {
+    turn = followVoyage(dt);
+    if (!sailing) return;
+  } else {
+    const forward = Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown'));
+    turn = Number(keys.has('a') || keys.has('arrowleft')) - Number(keys.has('d') || keys.has('arrowright'));
+    sailing.speed = T.MathUtils.damp(sailing.speed, forward * 5.3, 3.6, dt);
+    player.rotation.y += turn * dt * 1.65;
+    const prospect = player.position.clone().addScaledVector(
+      new T.Vector3(Math.sin(player.rotation.y), 0, Math.cos(player.rotation.y)), sailing.speed * dt,
+    );
+    const blocked = state.islands.some(island => Math.hypot(island.x - prospect.x, island.z - prospect.z) < island.radius * .97);
+    if (!blocked) player.position.copy(prospect);
+    else sailing.speed = 0;
+  }
   const direction = new T.Vector3(Math.sin(player.rotation.y), 0, Math.cos(player.rotation.y));
-  const prospect = player.position.clone().addScaledVector(direction, sailing.speed * dt);
-  const blocked = state.islands.some(island => Math.hypot(island.x - prospect.x, island.z - prospect.z) < island.radius * .97);
-  if (!blocked) player.position.copy(prospect);
-  else sailing.speed = 0;
   player.position.y = world.waterAt(player.position.x, player.position.z, time) + .07;
   player.rotation.x = Math.cos(time * 2) * .055;
   player.rotation.z = .09 * turn + Math.sin(time * 2.3) * .06;
@@ -526,6 +597,8 @@ function steer(time, dt) {
   camera.position.lerp(chase, 1 - Math.exp(-dt * 5));
   controls.target.copy(target);
   camera.lookAt(target);
+  world.updateWake(time, sailing.speed);
+  if (auto) return;
   let nearest;
   let nearestDistance = Infinity;
   for (const island of state.islands) {
@@ -537,7 +610,6 @@ function steer(time, dt) {
     if (nearest) { showInfo(nearest.id); audio.chime(); }
     else closeInfo();
   }
-  world.updateWake(time, sailing.speed);
 }
 
 const viewDirection = new T.Vector3();
@@ -908,6 +980,7 @@ function renderRoutes() {
     state.routes.push({ id: selectedRoute, from: state.islands[0].id, to: state.islands[1].id, type: 'bridge' });
   }, { panel: true }), '', islandOptions.length < 2);
   if (!route) return;
+  world.setRoutePreview(route.id, true);
   const grid = pane('grid');
   const options = state.routes.map((item, i) => [item.id, '連線 ' + (i + 1)]);
   field(grid, '目前連線', 'select', route.id, id => {
@@ -1203,6 +1276,7 @@ const guideActions = {
     const route = state.routes[0];
     route.type = nextValue(['boat', 'bridge', 'air'], route.type);
     rebuild();
+    world.setRoutePreview(route.id, true);
     guideFeedback('目前兩島以' + routeTypes.find(([key]) => key === route.type)[1] + '連接。');
   },
   buoy(button) {
