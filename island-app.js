@@ -1,12 +1,14 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { fitDecoration, IslandWorld, PLINTH } from './island-world.js';
+import { guideSteps } from './island-guide.js';
 
 const $ = id => document.getElementById(id);
 const originalHtml = '<!doctype html>\n' + document.documentElement.outerHTML;
 const storedSeed = $('island-seed').textContent.trim();
 const exported = storedSeed ? JSON.parse(storedSeed) : null;
 const lesson = exported?.lesson ?? 12;
+const pageOptions = new URLSearchParams(location.search);
 const bundleSource = document.currentScript?.textContent;
 const storageKey = exported
   ? 'leo-aiolia-' + (exported.editor ? 'lesson-' + lesson : 'export-' + (exported.draftId ?? 'legacy') + ':' + location.pathname)
@@ -72,7 +74,8 @@ function restore() {
 }
 
 let state = restore();
-let editing = exported?.editor === true || lesson < 6 || (!exported && new URLSearchParams(location.search).get('edit') === '1');
+let editing = exported?.editor === true || lesson < 6 || (!exported && pageOptions.get('edit') === '1');
+let guide;
 let editorExpanded = false;
 let editorViewportFrame = 0;
 let editorViewportReference = { width: innerWidth, height: innerHeight };
@@ -359,6 +362,7 @@ controls.addEventListener('start', stopTour);
 function stopTour() {
   tour = undefined;
   $('tour').setAttribute('aria-pressed', 'false');
+  syncGuideButtons();
 }
 function nextTour(now) {
   if (!tour || now < tour.next) return;
@@ -367,12 +371,14 @@ function nextTour(now) {
   tour.index++;
   tour.next = now + 4300;
 }
-$('tour').addEventListener('click', () => {
+function toggleTour() {
   if (tour) { stopTour(); return; }
   if (sailing) stopSailing();
   tour = { index: 0, next: 0 };
   $('tour').setAttribute('aria-pressed', 'true');
-});
+  syncGuideButtons();
+}
+$('tour').addEventListener('click', toggleTour);
 
 function startSailing() {
   stopTour();
@@ -388,6 +394,7 @@ function startSailing() {
   $('helm').hidden = false;
   $('help').textContent = 'WASD／方向鍵駕船 · Esc 離開';
   canvas.focus({ preventScroll: true });
+  syncGuideButtons();
 }
 function stopSailing() {
   sailing = undefined;
@@ -398,11 +405,13 @@ function stopSailing() {
   $('sail').setAttribute('aria-pressed', 'false');
   $('helm').hidden = true;
   $('help').textContent = '拖曳旋轉 · 滾輪縮放 · 點選島嶼';
+  syncGuideButtons();
 }
-$('sail').addEventListener('click', () => {
+function toggleSailing() {
   if (sailing) { stopSailing(); overview(); }
   else startSailing();
-});
+}
+$('sail').addEventListener('click', toggleSailing);
 for (const button of document.querySelectorAll('[data-steer]')) {
   const key = button.dataset.steer;
   button.addEventListener('pointerdown', event => {
@@ -546,10 +555,16 @@ class SceneAudio {
   }
 }
 const audio = new SceneAudio();
-$('sound').addEventListener('click', async () => {
-  try { $('sound').setAttribute('aria-pressed', String(await audio.toggle())); }
+async function toggleSound() {
+  try {
+    const audible = await audio.toggle();
+    $('sound').setAttribute('aria-pressed', String(audible));
+    syncGuideButtons();
+    return audible;
+  }
   catch (error) { console.error(error); toast('此瀏覽器無法啟用音效'); }
-});
+}
+$('sound').addEventListener('click', toggleSound);
 
 const types = [['temple', '神殿'], ['tower', '燈塔'], ['house', '小屋'], ['none', '無建築']];
 const decorations = [['tree', '樹木'], ['flower', '花朵'], ['rock', '岩石']];
@@ -842,8 +857,8 @@ function updateMode() {
     renderPanel();
     updateButtons();
   }
-  $('tour').hidden = editing || lesson < 9;
-  $('sail').hidden = editing || lesson < 10;
+  $('tour').hidden = editing || Boolean(guide) || lesson < 9;
+  $('sail').hidden = editing || Boolean(guide) || lesson < 10;
   scheduleEditorViewport();
 }
 
@@ -855,6 +870,7 @@ function setEditorExpanded(open) {
 }
 
 function toggleEditor(open) {
+  if (open && guide) closeGuide(false);
   editing = open;
   if (!open) setEditorExpanded(false);
   updateMode();
@@ -926,17 +942,19 @@ async function fetchAsset(url) {
   return response;
 }
 
-$('export').addEventListener('click', async () => {
-  $('export').disabled = true;
+async function exportScene(source, trigger) {
+  trigger.disabled = true;
   try {
-    const snapshot = structuredClone(state);
+    const snapshot = structuredClone(source);
     for (const item of snapshot.islands) item.url = safeUrl(item.url) ?? '';
     const [bundle, model] = await Promise.all([
       bundleSource?.trim() || fetchAsset(new URL('./island.bundle.js', document.baseURI)).then(response => response.text()),
       exported?.model || fetchAsset(assetUrl).then(response => response.blob()).then(readDataUrl),
     ]);
     const file = new DOMParser().parseFromString(originalHtml, 'text/html');
-    file.querySelector('#island-seed').textContent = JSON.stringify({ state: snapshot, model, lesson, draftId: newId() }).replaceAll('<', '\\u003c');
+    file.querySelector('#island-seed').textContent = JSON.stringify({
+      state: snapshot, model, lesson, guide: lesson === 12, draftId: newId(),
+    }).replaceAll('<', '\\u003c');
     const script = file.querySelector('#island-app');
     script.removeAttribute('src');
     script.removeAttribute('defer');
@@ -955,21 +973,271 @@ $('export').addEventListener('click', async () => {
     console.error(error);
     toast('匯出失敗，請重新整理再試一次');
   } finally {
-    $('export').disabled = false;
+    trigger.disabled = false;
   }
+}
+$('export').addEventListener('click', event => exportScene(state, event.currentTarget));
+
+const guideSampleStorage = 'leo-aiolia-guide-building-v1';
+const guideIslandId = 'worksheet-demo';
+
+function ensureGuideIsland() {
+  let island = state.islands.find(item => item.id === guideIslandId);
+  if (!island) {
+    island = {
+      id: guideIslandId, title: '示範島', desc: '用來驗收位置、尺寸、顏色與網頁連結的六角島。', url: initial.islands[0].url,
+      x: -7.1, z: -3.65, radius: 2.5, color: '#a5895b', hero: false,
+      building: { type: 'house', x: 0, z: 0, size: 1, color: '#e0be90', angle: 10 }, decor: [],
+    };
+    state.islands.push(island);
+  }
+  return island;
+}
+
+function nextValue(values, value) {
+  return values[(values.indexOf(value) + 1) % values.length];
+}
+
+function guideFeedback(message) {
+  $('guide-feedback').textContent = message;
+  $('guide-feedback').hidden = !message;
+}
+
+function syncGuideButtons() {
+  if (!guide) return;
+  const captions = {
+    island: state.islands.some(item => item.id === guideIslandId) ? '移除示範島' : '新增示範島',
+    tour: tour ? '停止環島導覽' : '啟動環島導覽',
+    sail: sailing ? '結束自由航海' : '啟動自由航海',
+    sound: audio.context?.state === 'running' ? '關閉音效' : '開啟音效',
+  };
+  for (const node of $('guide-actions').children) {
+    const action = node.dataset.guideAction;
+    if (action in captions) node.textContent = captions[action];
+    if (action === 'undo') node.disabled = !undoStack.length;
+    if (action === 'redo') node.disabled = !redoStack.length;
+  }
+}
+
+const guideActions = {
+  island() {
+    const present = state.islands.some(item => item.id === guideIslandId);
+    if (present) state.islands = state.islands.filter(item => item.id !== guideIslandId);
+    else ensureGuideIsland();
+    rebuild();
+    overview();
+    guideFeedback(present ? '已移除示範島。' : '已新增一座示範島。');
+  },
+  'island-color'() {
+    const island = ensureGuideIsland();
+    island.color = nextValue(['#a5895b', '#518b81', '#b6786b'], island.color);
+    island.radius = island.radius === 2.5 ? 3.45 : 2.5;
+    island.x = island.radius === 2.5 ? -7.1 : -8.3;
+    rebuild();
+    visit(island.id);
+    guideFeedback('已調整島嶼的位置、半徑與地表顏色。');
+  },
+  'island-link'() {
+    const island = ensureGuideIsland();
+    rebuild();
+    visit(island.id);
+  },
+  building() {
+    const building = state.islands[1].building;
+    building.type = nextValue(['tower', 'house', 'temple'], building.type);
+    building.size = nextValue([1.05, .92, .78], building.size);
+    building.angle = nextValue([0, 35, -20], building.angle);
+    rebuild();
+    visit('beacon');
+    guideFeedback('目前建築為' + types.find(([key]) => key === building.type)[1] + '，方向 ' + building.angle + '°。');
+  },
+  'sample-save'() {
+    localStorage.setItem(guideSampleStorage, JSON.stringify(state.islands[1].building));
+    guideFeedback('示範建築已存到這台瀏覽器。');
+  },
+  'sample-load'() {
+    const building = JSON.parse(localStorage.getItem(guideSampleStorage));
+    if (!building || !types.some(([key]) => key === building.type)) {
+      guideFeedback('請先按「儲存示範」。');
+      return;
+    }
+    state.islands[1].building = building;
+    rebuild();
+    visit('beacon');
+    guideFeedback('已讀回先前儲存的建築設定。');
+  },
+  flower(button) {
+    const island = state.islands[0];
+    const sample = island.decor.some(item => item.id === 'guide-flower');
+    if (sample) island.decor = island.decor.filter(item => item.id !== 'guide-flower');
+    else island.decor.push({ id: 'guide-flower', type: 'flower', x: -.95, z: 2.42, size: 1.4 });
+    rebuild();
+    visit(island.id);
+    button.textContent = sample ? '新增花朵' : '移除花朵';
+    guideFeedback(sample ? '已移除示範花朵。' : '示範花朵在主島石台前方。');
+  },
+  time() {
+    state.world.time = nextValue(['dawn', 'day', 'night'], state.world.time);
+    world.updateLighting();
+    guideFeedback('目前時間為' + { dawn: '清晨', day: '中午', night: '夜晚' }[state.world.time] + '。');
+  },
+  weather() {
+    state.world.weather = nextValue(['clear', 'rain', 'fog', 'snow'], state.world.weather);
+    world.updateLighting();
+    guideFeedback('目前天氣為' + { clear: '晴天', rain: '下雨', fog: '起霧', snow: '下雪' }[state.world.weather] + '。');
+  },
+  waves(button) {
+    const strong = state.world.waveHeight < .2;
+    state.world.waveHeight = strong ? .24 : .1;
+    state.world.waveSpeed = strong ? 2.2 : 1;
+    button.textContent = strong ? '恢復原本海浪' : '加強海浪';
+    guideFeedback(strong ? '已提升浪高與海浪速度。' : '已恢復原本海浪。');
+  },
+  route() {
+    const route = state.routes[0];
+    route.type = nextValue(['boat', 'bridge', 'air'], route.type);
+    rebuild();
+    guideFeedback('目前兩島以' + routeTypes.find(([key]) => key === route.type)[1] + '連接。');
+  },
+  buoy(button) {
+    const present = state.floats.some(item => item.id === 'guide-buoy');
+    if (present) state.floats = state.floats.filter(item => item.id !== 'guide-buoy');
+    else state.floats.push({ id: 'guide-buoy', type: 'buoy', x: 5.5, z: 4.5 });
+    rebuild();
+    button.textContent = present ? '放置浮標' : '移除浮標';
+    guideFeedback(present ? '已移除示範浮標。' : '新浮標已放在獅子宮右前方。');
+  },
+  visit: () => visit('leo'),
+  style() {
+    state.world.style = nextValue(['low', 'neon', 'pastel'], state.world.style);
+    rebuild();
+    guideFeedback('目前世界風格為' + { low: '低多邊形', neon: '賽博龐克', pastel: '粉彩童話' }[state.world.style] + '。');
+  },
+  async sound() {
+    const playing = await toggleSound();
+    if (playing !== undefined) guideFeedback(playing ? '環境音效已開啟。' : '環境音效已關閉。');
+  },
+  beacon: () => visit('beacon'),
+  night() {
+    state.world.time = state.world.time === 'night' ? 'day' : 'night';
+    world.updateLighting();
+    guideFeedback(state.world.time === 'night' ? '夜幕下可看到窗光、螢火蟲和燈塔光束。' : '目前為白天。');
+  },
+  tour: toggleTour,
+  sail: toggleSailing,
+  snap() {
+    const island = ensureGuideIsland();
+    commit(() => {
+      state.world.snap = true;
+      [island.x, island.z] = snapped(island.x, island.z);
+    });
+    guideFeedback('示範島已對齊至 X ' + island.x + '、Z ' + island.z + '。');
+  },
+  undo() { history(true); guideFeedback('已復原上一步。'); },
+  redo() { history(false); guideFeedback('已重做上一步。'); },
+  export: button => exportScene(guide.saved.state, button),
+};
+
+function showGuideStep(index) {
+  stopTour();
+  if (sailing) stopSailing();
+  closeInfo();
+  guide.index = clamp(index, 0, guideSteps.length - 1);
+  const step = guideSteps[guide.index];
+  state = structuredClone(guide.index === 0 || guide.index === guideSteps.length - 1 ? guide.saved.state : initial);
+  undoStack.length = redoStack.length = 0;
+  if (guide.index === 7) state.world.time = 'night';
+  if (guide.index === 8 || guide.index === 10) ensureGuideIsland();
+  $('guide-step').value = String(guide.index);
+  $('guide-count').textContent = '第 ' + (guide.index + 1) + '／' + guideSteps.length + ' 關';
+  $('guide-observe').textContent = step.observe;
+  $('guide-prompt').textContent = step.prompt;
+  $('guide-original').open = false;
+  $('guide-prev').disabled = guide.index === 0;
+  $('guide-next').textContent = guide.index === guideSteps.length - 1 ? '完成導覽' : '下一關';
+  document.querySelector('main').dataset.guideStep = String(guide.index + 1);
+  $('guide-actions').replaceChildren();
+  for (const [action, label] of step.actions) {
+    const node = button($('guide-actions'), label, async event => {
+      try { await guideActions[action](event.currentTarget); }
+      catch (error) { console.error(error); guideFeedback('此瀏覽器未能完成這項示範。'); }
+      syncGuideButtons();
+    });
+    node.dataset.guideAction = action;
+  }
+  guideFeedback('');
+  $('guide-body').scrollTop = 0;
+  syncGuideButtons();
+  rebuild();
+  resize();
+  overview(true);
+}
+
+function openGuide({ focusPanel = true, index = 0 } = {}) {
+  if (guide || lesson < 12) return;
+  const saved = {
+    state, editing, selected, selectedDecor, selectedFloat, selectedRoute, tab, activeInfo,
+    undo: undoStack.splice(0), redo: redoStack.splice(0),
+    position: camera.position.clone(), target: controls.target.clone(),
+  };
+  if (sailing) stopSailing();
+  guide = { saved, index: 0 };
+  editing = false;
+  $('guide').hidden = false;
+  $('guide-open').setAttribute('aria-expanded', 'true');
+  $('guide-open').textContent = '離開導覽';
+  updateMode();
+  showGuideStep(index);
+  if (focusPanel) $('guide-step').focus({ preventScroll: true });
+}
+
+function closeGuide(restoreFocus = true) {
+  if (!guide) return;
+  stopTour();
+  if (sailing) stopSailing();
+  const saved = guide.saved;
+  guide = undefined;
+  $('guide').hidden = true;
+  $('guide-open').setAttribute('aria-expanded', 'false');
+  $('guide-open').textContent = '作業導覽';
+  delete document.querySelector('main').dataset.guideStep;
+  ({ state, selected, selectedDecor, selectedFloat, selectedRoute, tab } = saved);
+  editing = restoreFocus && saved.editing;
+  undoStack.splice(0, undoStack.length, ...saved.undo);
+  redoStack.splice(0, redoStack.length, ...saved.redo);
+  closeInfo();
+  rebuild();
+  updateMode();
+  resize();
+  focus(saved.position, saved.target, true);
+  if (saved.activeInfo) showInfo(saved.activeInfo);
+  if (restoreFocus) $('guide-open').focus({ preventScroll: true });
+}
+
+guideSteps.forEach((step, index) => {
+  const option = element('option', (index + 1) + '｜' + step.title);
+  option.value = String(index);
+  $('guide-step').append(option);
 });
+$('guide-open').addEventListener('click', () => guide ? closeGuide() : openGuide());
+$('guide-close').addEventListener('click', () => closeGuide());
+$('guide-step').addEventListener('change', event => showGuideStep(Number(event.target.value)));
+$('guide-prev').addEventListener('click', () => showGuideStep(guide.index - 1));
+$('guide-next').addEventListener('click', () => guide.index === guideSteps.length - 1 ? closeGuide() : showGuideStep(guide.index + 1));
 
 window.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   if (key === 'escape') {
     if (editing && lesson >= 6) { toggleEditor(false); return; }
     if (sailing) { stopSailing(); overview(); }
+    else if (guide) { closeGuide(); return; }
     else { stopTour(); closeInfo(); }
   }
-  if (editing && lesson >= 11 && (event.ctrlKey || event.metaKey) && ['y', 'z'].includes(key)) {
+  if ((editing || guide?.index === 10) && lesson >= 11 && (event.ctrlKey || event.metaKey) && ['y', 'z'].includes(key)) {
     if (event.target.dataset?.pending) return;
     event.preventDefault();
     history(key === 'z' && !event.shiftKey);
+    syncGuideButtons();
     return;
   }
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
@@ -996,6 +1264,7 @@ document.querySelector('[data-tab=world]').hidden = lesson < 4;
 document.querySelector('[data-tab=routes]').hidden = lesson < 5;
 $('mode').hidden = lesson < 6;
 $('close-editor').hidden = lesson < 6;
+$('guide-open').hidden = lesson < 12;
 $('sound').hidden = lesson < 7;
 $('radar').hidden = lesson < 9;
 $('undo').hidden = $('redo').hidden = lesson < 11;
@@ -1004,6 +1273,9 @@ $('export').hidden = lesson < 12;
 if (exported?.editor) document.title += '｜第 ' + lesson + ' 關';
 updateMode();
 updateButtons();
+if (!editing && (exported?.guide || pageOptions.get('guide') === '1')) {
+  openGuide({ focusPanel: false });
+}
 
 Promise.resolve().then(async () => {
   const modelUrl = exported?.model

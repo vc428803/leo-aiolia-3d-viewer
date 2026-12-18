@@ -9,8 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const argumentsList = process.argv.slice(2);
 const sidebarOnly = argumentsList.includes('--sidebar');
-const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => value !== '--sidebar');
+const guideOnly = argumentsList.includes('--guide');
+const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide'].includes(value));
 const sidebarCase = 'Responsive editor with portrait preview, landscape sidebar and keyboard-safe fields';
+const guideCase = 'Teacher walkthrough: twelve prompts, scene demos, mobile navigation, and isolated export';
 const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
 const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
 const submission = resolve(inputFile || 'island-submission/學號_3D動態島.html');
@@ -224,7 +226,7 @@ try {
     let custom;
 
     async function check(level, name, action) {
-      if (level > through || (sidebarOnly && name !== sidebarCase)) return;
+      if (level > through || (sidebarOnly && name !== sidebarCase) || (guideOnly && name !== guideCase)) return;
       try {
         await action();
         report.cases.push({ mode, level, name, pass: true });
@@ -238,6 +240,8 @@ try {
 
     try {
       await page.load(url);
+      const startsWithGuide = await run('!document.querySelector("#guide").hidden');
+      if (startsWithGuide) await click('#guide-close');
       await check(1, 'Ocean, six-sided island, textured hero, orbit and wheel zoom', async () => {
         assert.equal(await run('document.querySelector("#editor").hidden'), true);
         assert.equal(await run('typeof helpers.sea().material.uniforms.time.value'), 'number');
@@ -611,6 +615,8 @@ try {
         try {
           await clean.load(pathToFileURL(join(directory,name)).href);
           assert.equal(await clean.run('document.querySelector("#editor").hidden'),true);
+          assert.equal(await clean.run('document.querySelector("#guide").hidden'),false);
+          await clean.run('document.querySelector("#guide-close").click()');
           assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),3);
           assert.equal(await clean.run('helpers.find(n=>n.isPointLight).length'),6);
           await clean.run('document.querySelector(".map-dot[aria-label=驗收島]").click()');
@@ -624,6 +630,145 @@ try {
       await check(12, 'No page errors; offline rendition makes no HTTP asset requests', async () => {
         assert.deepEqual(page.errors,[]);
         if (mode === 'offline') assert.deepEqual(page.network.filter(url=>/^https?:/.test(url)),[]);
+      });
+      await check(12, guideCase, async () => {
+        if (mode === 'offline') assert.ok(startsWithGuide, 'Offline submission opens the teacher guide');
+        await edit();
+        await panel('islands');
+        if (await pointId() !== 'leo') await select('leo');
+        const title = await get('網頁標題');
+        const unsavedTitle = title + '・導覽驗證';
+        await set('網頁標題', unsavedTitle);
+        await visit();
+        await click('#guide-open');
+        const action = id => click('[data-guide-action="' + id + '"]');
+        const go = async (index) => {
+          assert.equal(await run('document.querySelector("#guide-step").value'), String(index));
+          assert.match(await run('document.querySelector("#guide-count").textContent'), new RegExp('第 ' + (index + 1) + '／12'));
+          await click('#guide-original summary');
+          assert.ok(await run('document.querySelector("#guide-original").open && document.querySelector("#guide-prompt").textContent.length > 40'));
+        };
+        const next = () => click('#guide-next');
+        assert.equal(await run('document.querySelector("#guide-step").options.length'), 12);
+        assert.equal(await run('document.querySelector("#editor").hidden'), true);
+        await go(0);
+        assert.ok(await run('Array.from(document.querySelectorAll(".map-dot")).some(b=>b.title.endsWith("・導覽驗證"))'));
+        await action('island');
+        assert.ok(await run('helpers.group("worksheet-demo")?.isGroup'));
+        await action('island-color');
+        assert.equal(await run('helpers.group("worksheet-demo").position.x'), -8.3);
+        await next();
+        await go(1);
+        const tower = () => run('helpers.group("beacon").children.find(node=>node.isGroup).children.length');
+        const initialTower = await tower();
+        await action('building');
+        const savedBuilding = await tower();
+        assert.notEqual(savedBuilding, initialTower);
+        await action('sample-save');
+        await action('building');
+        await action('sample-load');
+        assert.equal(await tower(), savedBuilding);
+        await next();
+        await go(2);
+        const decorations = () => run('helpers.group("leo").children.filter(n=>n.isGroup).length');
+        const plants = await decorations();
+        await action('flower');
+        assert.equal(await decorations(), plants + 1);
+        assert.ok(await run('helpers.bird()?.isGroup'));
+        await next();
+        await go(3);
+        const sky = await run('audit.scene.background.getHex()');
+        await action('time');
+        assert.notEqual(await run('audit.scene.background.getHex()'), sky);
+        await action('weather');
+        assert.ok(await run('helpers.find(n=>n.isLineSegments)[0].visible'));
+        await action('waves');
+        await until('guide wave controls reflected in scene', () => run('helpers.sea().material.uniforms.amplitude.value===.24'));
+        await next();
+        await go(4);
+        await action('route');
+        assert.ok(await run('helpers.find(n=>n.isMesh && n.geometry.attributes.color).length>0'));
+        await action('buoy');
+        assert.ok(await run('helpers.find(n=>n.isGroup && n.position.x===5.5 && n.position.z===4.5).length>0'));
+        await next();
+        await go(5);
+        await action('visit');
+        assert.equal(await run('document.querySelector("#info-title").textContent'),'獅子宮');
+        await next();
+        await go(6);
+        await action('style');
+        assert.ok(await run('helpers.find(n=>n.isPointLight).length>0'));
+        await next();
+        await go(7);
+        assert.ok(await run('helpers.points(85).visible && helpers.find(n=>n.isSprite).length===2'));
+        await action('beacon');
+        assert.equal(await run('document.querySelector("#info-title").textContent'),'晨星燈塔');
+        await next();
+        await go(8);
+        await action('tour');
+        await until('guided tour starts', () => run('document.querySelector("#info-title").textContent==="獅子宮" && document.querySelector("#tour").getAttribute("aria-pressed")==="true"'));
+        await next();
+        await go(9);
+        await action('sail');
+        assert.equal(await run('document.querySelector("#sail").getAttribute("aria-pressed")'),'true');
+        await next();
+        await go(10);
+        assert.equal(await run('document.querySelector("#sail").getAttribute("aria-pressed")'),'false');
+        await action('snap');
+        const aligned = await run('helpers.group("worksheet-demo").position.toArray()');
+        await action('undo');
+        assert.notDeepEqual(await run('helpers.group("worksheet-demo").position.toArray()'), aligned);
+        await action('redo');
+        assert.deepEqual(await run('helpers.group("worksheet-demo").position.toArray()'), aligned);
+        await next();
+        await go(11);
+        await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          const phone = await statement(`
+            const g=h.id('guide').getBoundingClientRect(), s=h.id('viewport').getBoundingClientRect();
+            const next=h.id('guide-next').getBoundingClientRect();
+            return [g.top===s.bottom, next.bottom<=innerHeight+1, next.height>=44, document.documentElement.scrollWidth<=innerWidth];
+          `);
+          assert.deepEqual(phone, [true,true,true,true]);
+          await page.screenshot(mode + '-guide-portrait');
+          await click('#guide-prev');
+          assert.equal(await run('document.querySelector("#guide-step").value'),'10');
+          await next();
+        } finally {
+          await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        }
+        const priorFiles = new Map(await Promise.all((await readdir(directory))
+          .map(async file => [file, (await stat(join(directory,file))).mtimeMs])));
+        await action('export');
+        const name = await until('download from teacher guide', async () => {
+          for (const file of (await readdir(directory)).filter(name => name.endsWith('.html'))) {
+            const details = await stat(join(directory,file));
+            if (details.size > 17_000_000 && details.mtimeMs !== priorFiles.get(file)) return file;
+          }
+          return false;
+        });
+        const html = await readFile(join(directory,name),'utf8');
+        const data = JSON.parse(html.match(/<script id="island-seed" type="application\/json">([^<]+)/)[1]);
+        assert.equal(data.guide, true);
+        assert.equal(data.state.islands[0].title, unsavedTitle);
+        assert.ok(data.state.islands.every(item => item.id !== 'worksheet-demo'));
+        await next();
+        assert.equal(await run('document.querySelector("#guide").hidden'), true);
+        await edit();
+        await panel('islands');
+        assert.equal(await get('網頁標題'), unsavedTitle);
+        await set('網頁標題', title);
+        await visit();
+        if (mode === 'online') {
+          const direct = await tab(false);
+          try {
+            const startUrl = new URL(publicUrl);
+            startUrl.searchParams.set('guide','1');
+            await direct.load(startUrl.href);
+            assert.equal(await direct.run('!document.querySelector("#guide").hidden && document.querySelector("#guide-step").value==="0"'), true);
+          } finally { await direct.close(); }
+        }
+        assert.deepEqual(page.errors, []);
       });
     } finally {
       await page.close();

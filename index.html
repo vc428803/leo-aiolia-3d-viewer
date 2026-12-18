@@ -30,6 +30,15 @@ aside{width:322px;background:var(--panel);border-left:1px solid var(--edge);disp
 input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border-radius:6px;background:#0b212c;color:var(--ink);padding:7px;min-height:34px}input[type=color]{padding:3px}input[type=range]{accent-color:var(--gold);padding:0}input[type=checkbox]{width:auto;min-height:0;accent-color:var(--gold)}textarea{resize:vertical}.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.stack{display:grid;gap:7px}.check{display:flex;align-items:center;gap:6px}
 .panel-footer{flex:none;border-top:1px solid var(--edge);padding:10px 16px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}.danger{color:#fccab9}.empty{color:var(--muted);font-size:.8rem}
 .route-issue{font-size:.8rem;line-height:1.45;margin:8px 0}
+#guide{width:355px}
+.guide-count{color:var(--gold);font-size:.82rem;font-weight:700}
+.guide-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 16px 20px}
+.guide-body>p{font-size:.93rem;line-height:1.6}
+.guide-body .row{margin:12px 0 16px}
+.guide-original{border:1px solid var(--edge);border-radius:8px;padding:10px 12px}
+.guide-original summary{color:var(--gold);cursor:pointer;font-size:.85rem}
+.guide-original p{margin-top:8px;font-size:.86rem;line-height:1.65;color:var(--muted)}
+.guide-feedback{color:var(--gold);margin-top:9px;font-size:.83rem}
 #editor-size{display:none}
 .helm{display:none;position:absolute;right:12px;bottom:17px;z-index:2;grid-template-columns:repeat(3,38px);gap:4px}.helm button{background:var(--glass);padding:7px;touch-action:none}.helm button:first-child{grid-column:2}.helm button:nth-child(2){grid-column:1}.helm button:nth-child(3){grid-column:2}.helm button:nth-child(4){grid-column:3}
 @media(pointer:coarse){.helm:not([hidden]){display:grid}.stage:has(.helm:not([hidden])) .info{bottom:104px}.stage:has(.helm:not([hidden])) .help{display:none}}
@@ -39,15 +48,16 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
   #mode{grid-area:1/2;padding:7px 10px;font-size:.83rem}.brand{font-size:.83rem}.symbol{width:28px;height:28px}
   main{grid-template-columns:minmax(0,1fr)}.intro{top:19px;left:16px}
   aside{position:absolute;inset:0 0 0 auto;z-index:2;width:min(340px,calc(100% - 20px));box-shadow:-10px 0 28px #07151f80}
+  #guide{width:min(355px,calc(100% - 20px))}
   .panel-footer{padding-inline:10px}.panel-footer button{padding-inline:8px}
   #radar{left:12px;bottom:13px;width:110px}.info{right:12px;bottom:13px;width:min(260px,calc(100% - 135px));padding:12px}.info p{font-size:.8rem}.help{bottom:9px;left:auto;right:10px;transform:none;font-size:.65rem}.stage:has(.info:not([hidden])) .help{display:none}
 }
 @media(max-width:600px){
   header{padding-top:max(9px,env(safe-area-inset-top));padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}
   #mode,.toolbar button{min-height:44px}
-  main:has(#editor:not([hidden])){grid-template-rows:minmax(0,1fr) minmax(0,66%)}
+  main:has(:is(#editor,#guide):not([hidden])){grid-template-rows:minmax(0,1fr) minmax(0,66%)}
   main:has(#editor[data-expanded=true]:not([hidden])){grid-template-rows:clamp(76px,16%,128px) minmax(0,1fr)}
-  #editor{position:relative;inset:auto;width:100%;border-left:0;border-top:1px solid var(--edge);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px #07151f65}
+  :is(#editor,#guide){position:relative;inset:auto;width:100%;border-left:0;border-top:1px solid var(--edge);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px #07151f65}
   .panel-head{padding:8px max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left))}
   .panel-title{margin-bottom:6px}.panel-title h2{margin-right:auto}
   #editor-size{display:inline-flex;align-items:center}
@@ -57,17 +67,20 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
   .panel-footer{flex-wrap:nowrap;padding:8px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
   .panel-footer button{flex:1;min-width:0;padding-inline:4px;font-size:.85rem}
   main:has(#editor:not([hidden])) :is(.intro,#radar,.info,.help){display:none}
+  main:has(#guide:not([hidden])) :is(.intro,.help){display:none}
+  main[data-guide-step]:not([data-guide-step="9"]) #radar{display:none}
+  main[data-guide-step="10"] .stage:has(.helm:not([hidden])) .info{right:auto;left:8px;bottom:8px;width:calc(100% - 151px)}
 }
 @media(max-width:600px),(pointer:coarse) and (max-width:1100px){
-  #editor button,#mode{min-height:44px}
-  #fields input,#fields select,#fields textarea{min-height:44px;font-size:16px}
+  :is(#editor,#guide) button,#mode{min-height:44px}
+  #fields input,#fields select,#fields textarea,#guide-step{min-height:44px;font-size:16px}
   #fields input[type=checkbox]{min-height:24px;min-width:24px}
   #fields,.panel-head{padding-right:max(14px,env(safe-area-inset-right));padding-left:max(14px,env(safe-area-inset-left))}
   .panel-footer{padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(8px,env(safe-area-inset-bottom))}
 }
 @media(min-width:500px) and (max-width:930px) and (max-height:480px){
-  main:has(#editor:not([hidden])),main:has(#editor[data-expanded=true]:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(285px,42%);grid-template-rows:minmax(0,1fr)}
-  #editor{position:relative;inset:auto;width:auto;border-radius:0;border-left:1px solid var(--edge);border-top:0;box-shadow:none}
+  main:has(:is(#editor,#guide):not([hidden])),main:has(#editor[data-expanded=true]:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(285px,42%);grid-template-rows:minmax(0,1fr)}
+  :is(#editor,#guide){position:relative;inset:auto;width:auto;border-radius:0;border-left:1px solid var(--edge);border-top:0;box-shadow:none}
   #editor-size{display:none}
   main:has(#editor:not([hidden])) :is(.intro,#radar,.info,.help){display:none}
 }
@@ -86,6 +99,7 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <a class="brand" href="" aria-label="獅子座群島首頁"><span class="symbol" aria-hidden="true">♌︎</span>獅子座群島</a>
 <div class="header-actions">
 <nav class="toolbar" aria-label="場景操作">
+<button id="guide-open" type="button" aria-controls="guide" aria-expanded="false">作業導覽</button>
 <button id="sound" aria-pressed="false">音效</button>
 <button id="tour" aria-pressed="false">環島導覽</button>
 <button id="sail" aria-pressed="false">自由航海</button>
@@ -121,6 +135,19 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 </div></div>
 <div id="fields"></div>
 <div class="panel-footer"><button id="undo" title="Ctrl+Z">復原</button><button id="redo" title="Ctrl+Y">重做</button><button id="save">存檔</button><button id="export" class="primary">匯出 HTML</button></div>
+</aside>
+<aside id="guide" aria-labelledby="guide-title" hidden>
+<div class="panel-head">
+<div class="panel-title"><h2 id="guide-title">12 關作業導覽</h2><button id="guide-close" type="button">關閉</button></div>
+<label><span class="guide-count" id="guide-count" aria-live="polite"></span><select id="guide-step" aria-label="選擇作業關卡"></select></label>
+</div>
+<div class="guide-body" id="guide-body">
+<p id="guide-observe"></p>
+<div class="row" id="guide-actions"></div>
+<details class="guide-original" id="guide-original"><summary>原始提示詞</summary><p id="guide-prompt"></p></details>
+<p class="guide-feedback" id="guide-feedback" role="status" hidden></p>
+</div>
+<div class="panel-footer"><button id="guide-prev" type="button">上一關</button><button id="guide-next" class="primary" type="button">下一關</button></div>
 </aside>
 <div id="notice" class="notice" role="status" hidden></div>
 </main>

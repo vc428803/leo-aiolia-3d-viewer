@@ -4,6 +4,10 @@
 
 [公開展示](https://vc428803.github.io/leo-aiolia-3d-viewer/) · [角色模型](https://vc428803.github.io/leo-aiolia-3d-viewer/character.html)
 
+## 老師驗收
+
+[開啟 12 關作業導覽](https://vc428803.github.io/leo-aiolia-3d-viewer/?guide=1)。可依序前進或直接跳到指定關卡，展開原始提示詞，並操作場景中的示範。第一關與匯出關卡使用實際繳交場景。中間關卡使用示範群島，關閉導覽會回到原本的編輯結果。離線繳交版開啟後會從第一關的訪客導覽開始。
+
 ## 操作
 
 - 拖曳旋轉、滾輪或雙指縮放。點選島嶼或雷達圓點，鏡頭會飛近並顯示資訊。
