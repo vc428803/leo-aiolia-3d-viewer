@@ -2,6 +2,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { fitDecoration, IslandWorld, PLINTH } from './island-world.js';
 import { guideSteps } from './island-guide.js';
+import { createOnboarding } from './island-onboarding.js';
 
 const $ = id => document.getElementById(id);
 const originalHtml = '<!doctype html>\n' + document.documentElement.outerHTML;
@@ -76,6 +77,7 @@ function restore() {
 let state = restore();
 let editing = exported?.editor === true || lesson < 6 || (!exported && pageOptions.get('edit') === '1');
 let guide;
+let onboarding;
 let editorExpanded = false;
 let editorViewportFrame = 0;
 let editorViewportReference = { width: innerWidth, height: innerHeight };
@@ -860,6 +862,7 @@ function updateMode() {
   $('tour').hidden = editing || Boolean(guide) || lesson < 9;
   $('sail').hidden = editing || Boolean(guide) || lesson < 10;
   scheduleEditorViewport();
+  onboarding?.refresh();
 }
 
 function setEditorExpanded(open) {
@@ -869,12 +872,12 @@ function setEditorExpanded(open) {
   $('editor-size').textContent = open ? '收合' : '展開';
 }
 
-function toggleEditor(open) {
+function toggleEditor(open, { focusControl = true } = {}) {
   if (open && guide) closeGuide(false);
   editing = open;
   if (!open) setEditorExpanded(false);
   updateMode();
-  $(editing ? 'close-editor' : 'mode').focus({ preventScroll: true });
+  if (focusControl) $(editing ? 'close-editor' : 'mode').focus({ preventScroll: true });
 }
 
 function scheduleEditorViewport() {
@@ -908,8 +911,12 @@ function syncEditorViewport() {
   else if (fieldRect.top < scrollRect.top + 8) fields.scrollTop -= scrollRect.top - fieldRect.top + 8;
 }
 
-$('mode').addEventListener('click', () => toggleEditor(!editing));
-$('close-editor').addEventListener('click', () => toggleEditor(false));
+function chooseEditor(open) {
+  toggleEditor(open);
+  onboarding?.editorChosen(open);
+}
+$('mode').addEventListener('click', () => chooseEditor(!editing));
+$('close-editor').addEventListener('click', () => chooseEditor(false));
 $('editor-size').addEventListener('click', () => setEditorExpanded(!editorExpanded));
 $('editor').addEventListener('pointerdown', holdEditorCamera);
 $('editor').addEventListener('focusin', holdEditorCamera);
@@ -953,7 +960,7 @@ async function exportScene(source, trigger) {
     ]);
     const file = new DOMParser().parseFromString(originalHtml, 'text/html');
     file.querySelector('#island-seed').textContent = JSON.stringify({
-      state: snapshot, model, lesson, guide: lesson === 12, draftId: newId(),
+      state: snapshot, model, lesson, draftId: newId(),
     }).replaceAll('<', '\\u003c');
     const script = file.querySelector('#island-app');
     script.removeAttribute('src');
@@ -1175,6 +1182,7 @@ function showGuideStep(index) {
 
 function openGuide({ focusPanel = true, index = 0 } = {}) {
   if (guide || lesson < 12) return;
+  onboarding?.close({ focus: false });
   const saved = {
     state, editing, selected, selectedDecor, selectedFloat, selectedRoute, tab, activeInfo,
     undo: undoStack.splice(0), redo: redoStack.splice(0),
@@ -1199,7 +1207,7 @@ function closeGuide(restoreFocus = true) {
   guide = undefined;
   $('guide').hidden = true;
   $('guide-open').setAttribute('aria-expanded', 'false');
-  $('guide-open').textContent = '作業導覽';
+  $('guide-open').textContent = '12 關作業';
   delete document.querySelector('main').dataset.guideStep;
   ({ state, selected, selectedDecor, selectedFloat, selectedRoute, tab } = saved);
   editing = restoreFocus && saved.editing;
@@ -1228,7 +1236,8 @@ $('guide-next').addEventListener('click', () => guide.index === guideSteps.lengt
 window.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   if (key === 'escape') {
-    if (editing && lesson >= 6) { toggleEditor(false); return; }
+    if (!sailing && onboarding?.active()) { onboarding.close(); return; }
+    if (editing && lesson >= 6) { chooseEditor(false); return; }
     if (sailing) { stopSailing(); overview(); }
     else if (guide) { closeGuide(); return; }
     else { stopTour(); closeInfo(); }
@@ -1265,16 +1274,28 @@ document.querySelector('[data-tab=routes]').hidden = lesson < 5;
 $('mode').hidden = lesson < 6;
 $('close-editor').hidden = lesson < 6;
 $('guide-open').hidden = lesson < 12;
+$('onboarding-open').hidden = lesson < 12;
 $('sound').hidden = lesson < 7;
 $('radar').hidden = lesson < 9;
 $('undo').hidden = $('redo').hidden = lesson < 11;
 $('save').hidden = lesson < 2;
 $('export').hidden = lesson < 12;
 if (exported?.editor) document.title += '｜第 ' + lesson + ' 關';
+onboarding = createOnboarding({
+  getEditing: () => editing,
+  setEditing: open => toggleEditor(open, { focusControl: false }),
+  prepare: () => {
+    if (guide) closeGuide(false);
+    if (sailing) { stopSailing(); overview(true); }
+    else stopTour();
+  },
+});
 updateMode();
 updateButtons();
 if (!editing && (exported?.guide || pageOptions.get('guide') === '1')) {
   openGuide({ focusPanel: false });
+} else if (!editing && lesson === 12 && (pageOptions.get('help') === '1' || onboarding.unseen())) {
+  onboarding.open({ focus: false });
 }
 
 Promise.resolve().then(async () => {

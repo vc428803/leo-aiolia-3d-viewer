@@ -10,9 +10,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 const argumentsList = process.argv.slice(2);
 const sidebarOnly = argumentsList.includes('--sidebar');
 const guideOnly = argumentsList.includes('--guide');
-const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide'].includes(value));
+const onboardingOnly = argumentsList.includes('--onboarding');
+const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide', '--onboarding'].includes(value));
 const sidebarCase = 'Responsive editor with portrait preview, landscape sidebar and keyboard-safe fields';
 const guideCase = 'Teacher walkthrough: twelve prompts, scene demos, mobile navigation, and isolated export';
+const onboardingCase = 'First-visit walkthrough, dismiss and replay, real targets and mobile positioning';
 const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
 const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
 const submission = resolve(inputFile || 'island-submission/學號_3D動態島.html');
@@ -226,7 +228,8 @@ try {
     let custom;
 
     async function check(level, name, action) {
-      if (level > through || (sidebarOnly && name !== sidebarCase) || (guideOnly && name !== guideCase)) return;
+      if (level > through || (sidebarOnly && name !== sidebarCase) || (guideOnly && name !== guideCase)
+        || (onboardingOnly && name !== onboardingCase)) return;
       try {
         await action();
         report.cases.push({ mode, level, name, pass: true });
@@ -242,6 +245,84 @@ try {
       await page.load(url);
       const startsWithGuide = await run('!document.querySelector("#guide").hidden');
       if (startsWithGuide) await click('#guide-close');
+      await check(1, onboardingCase, async () => {
+        const intro = () => run('document.querySelector("#onboarding").dataset.step');
+        const advance = () => click('#onboarding-next');
+        const visible = () => run('!document.querySelector("#onboarding").hidden');
+        const center = selector => statement(`
+          const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+          return [Math.round(rect.x+rect.width/2),Math.round(rect.y+rect.height/2)];
+        `);
+        assert.ok(await visible());
+        assert.equal(await intro(), '0');
+        assert.equal(startsWithGuide, false, 'First visits show operation help, not the worksheet panel');
+        await advance();
+        assert.equal(await intro(), '1');
+        await until('first spotlight is positioned', () => run('!document.querySelector("#onboarding-spotlight").hidden'));
+        await advance();
+        assert.equal(await intro(), '2');
+        const [x,y] = await center('#radar .map-dot');
+        assert.ok(await run('document.elementFromPoint(' + x + ',' + y + ').classList.contains("map-dot")'));
+        await cursor('mousePressed',x,y,{button:'left',clickCount:1});
+        await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
+        await until('use actual radar while walkthrough is open', () => run('!document.querySelector("#info").hidden'));
+        await click('#onboarding-dismiss');
+        await page.load(url);
+        assert.equal(await visible(), false, 'Skipping persists for the next visit');
+        await click('#onboarding-open');
+        for (let index = 1; index <= 4; index++) {
+          await advance();
+          assert.equal(await intro(), String(index));
+        }
+        const [editorX,editorY] = await center('#mode');
+        assert.ok(await run('document.elementFromPoint(' + editorX + ',' + editorY + ').closest("#mode") !== null'));
+        await cursor('mousePressed',editorX,editorY,{button:'left',clickCount:1});
+        await cursor('mouseReleased',editorX,editorY,{button:'left',clickCount:1});
+        assert.equal(await intro(), '5');
+        assert.ok(await run('!document.querySelector("#editor").hidden'));
+        await advance();
+        assert.equal(await intro(), '6');
+        await advance();
+        assert.equal(await visible(), false);
+        assert.ok(await run('!document.querySelector("#editor").hidden'), 'Tutorial restores the visitor’s explicit choice to edit');
+        await click('#close-editor');
+        try {
+          await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+          await page.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+          await click('#onboarding-open');
+          for (let index = 1; index <= 5; index++) await advance();
+          assert.equal(await intro(), '5');
+          await until('the real Save button is highlighted', () => statement(`
+            const ring = h.id('onboarding-spotlight').getBoundingClientRect();
+            const save = h.id('save').getBoundingClientRect();
+            return ring.top <= save.top && ring.bottom >= save.bottom && ring.left <= save.left && ring.right >= save.right;
+          `));
+          const fit = await statement(`
+            const card = h.id('onboarding-card').getBoundingClientRect();
+            const save = h.id('save').getBoundingClientRect();
+            return card.left >= 0 && card.right <= innerWidth + 1 && card.top >= 0 && card.bottom <= innerHeight + 1
+              && document.elementFromPoint(save.x + save.width / 2, save.y + save.height / 2)?.id === 'save';
+          `);
+          assert.ok(fit, 'The mobile hint fits without covering the actual Save target');
+          await page.screenshot(mode + '-first-visit-portrait');
+          await click('#onboarding-prev');
+          assert.equal(await intro(), '4');
+          await click('#onboarding-dismiss');
+          assert.equal(await run('document.querySelector("#editor").hidden'), true);
+        } finally {
+          await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+          await page.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+        }
+        if (mode === 'online') {
+          const direct = new URL(url);
+          direct.searchParams.set('help','1');
+          await page.load(direct.href);
+          assert.equal(await intro(), '0');
+          assert.ok(await visible(), 'Direct help link opens even after it has been skipped');
+          await click('#onboarding-dismiss');
+        }
+      });
+      if (await run('!document.querySelector("#onboarding").hidden')) await click('#onboarding-dismiss');
       await check(1, 'Ocean, six-sided island, textured hero, orbit and wheel zoom', async () => {
         assert.equal(await run('document.querySelector("#editor").hidden'), true);
         assert.equal(await run('typeof helpers.sea().material.uniforms.time.value'), 'number');
@@ -615,8 +696,9 @@ try {
         try {
           await clean.load(pathToFileURL(join(directory,name)).href);
           assert.equal(await clean.run('document.querySelector("#editor").hidden'),true);
-          assert.equal(await clean.run('document.querySelector("#guide").hidden'),false);
-          await clean.run('document.querySelector("#guide-close").click()');
+          assert.equal(await clean.run('document.querySelector("#guide").hidden'),true);
+          assert.equal(await clean.run('document.querySelector("#onboarding").hidden'),false);
+          await clean.run('document.querySelector("#onboarding-dismiss").click()');
           assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),3);
           assert.equal(await clean.run('helpers.find(n=>n.isPointLight).length'),6);
           await clean.run('document.querySelector(".map-dot[aria-label=驗收島]").click()');
@@ -632,7 +714,7 @@ try {
         if (mode === 'offline') assert.deepEqual(page.network.filter(url=>/^https?:/.test(url)),[]);
       });
       await check(12, guideCase, async () => {
-        if (mode === 'offline') assert.ok(startsWithGuide, 'Offline submission opens the teacher guide');
+        if (mode === 'offline') assert.equal(startsWithGuide, false, 'Offline visits begin with operation help, not the assignment walkthrough');
         await edit();
         await panel('islands');
         if (await pointId() !== 'leo') await select('leo');
@@ -749,7 +831,7 @@ try {
         });
         const html = await readFile(join(directory,name),'utf8');
         const data = JSON.parse(html.match(/<script id="island-seed" type="application\/json">([^<]+)/)[1]);
-        assert.equal(data.guide, true);
+        assert.equal(data.guide, undefined);
         assert.equal(data.state.islands[0].title, unsavedTitle);
         assert.ok(data.state.islands.every(item => item.id !== 'worksheet-demo'));
         await next();

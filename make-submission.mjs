@@ -22,7 +22,7 @@ if (!layout.includes(seedTag + '</script>') || layout === html) throw new Error(
 await mkdir(directory, { recursive: true });
 
 async function save(name, lesson, editor) {
-  const data = JSON.stringify({ model, lesson, editor, draftId, guide: !editor && lesson === 12 }).replaceAll('<', '\\u003c');
+  const data = JSON.stringify({ model, lesson, editor, draftId }).replaceAll('<', '\\u003c');
   const offline = layout.replace(seedTag + '</script>', () => seedTag + data + '</script>');
   await writeFile(new URL(encodeURIComponent(name), directory), offline, 'utf8');
 }

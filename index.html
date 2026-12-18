@@ -13,6 +13,7 @@ button:disabled{opacity:.36;cursor:default}:focus-visible{outline:2px solid var(
 header{height:68px;flex:none;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--edge);background:#0c202a;position:relative;z-index:3}
 .brand{display:flex;align-items:center;gap:12px;color:var(--ink);text-decoration:none;font-weight:700;letter-spacing:.06em}.symbol{display:grid;place-items:center;width:34px;height:34px;color:var(--gold);border:1px solid #f5c88065;border-radius:50%;font-size:1.25rem}
 .row,.toolbar,.header-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.toolbar,.header-actions{justify-content:flex-end}
+.entry-actions{display:flex;align-items:center;gap:7px}
 #mode{display:inline-flex;align-items:center;gap:7px}
 main{flex:1;min-height:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto}
 .stage{position:relative;isolation:isolate;min-width:0;overflow:hidden;background:linear-gradient(165deg,#c9bfa8,#70949e 54%,#205567)}
@@ -39,13 +40,22 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 .guide-original summary{color:var(--gold);cursor:pointer;font-size:.85rem}
 .guide-original p{margin-top:8px;font-size:.86rem;line-height:1.65;color:var(--muted)}
 .guide-feedback{color:var(--gold);margin-top:9px;font-size:.83rem}
+#onboarding{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);z-index:10;overflow:hidden;pointer-events:none}
+#onboarding-spotlight{position:absolute;border:2px solid var(--gold);border-radius:11px;box-shadow:0 0 0 9999px #07151f70,0 0 17px #f5c88075}
+#onboarding-card{position:absolute;width:min(340px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;pointer-events:auto;border:1px solid #f5c88088;border-radius:12px;background:#102731;color:var(--ink);padding:14px 15px;box-shadow:0 10px 34px #07151f8f}
+.onboarding-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#onboarding-count{color:var(--gold);font-size:.8rem;font-weight:700}
+#onboarding-dismiss{font-size:.8rem;padding:5px 8px;background:transparent}
+#onboarding-title{font-size:1.13rem;margin:7px 0 5px}
+#onboarding-copy{font-size:.88rem;line-height:1.55;color:#e1e5df}
+.onboarding-actions{display:flex;gap:8px;margin-top:12px}.onboarding-actions .primary{margin-left:auto}
 #editor-size{display:none}
 .helm{display:none;position:absolute;right:12px;bottom:17px;z-index:2;grid-template-columns:repeat(3,38px);gap:4px}.helm button{background:var(--glass);padding:7px;touch-action:none}.helm button:first-child{grid-column:2}.helm button:nth-child(2){grid-column:1}.helm button:nth-child(3){grid-column:2}.helm button:nth-child(4){grid-column:3}
 @media(pointer:coarse){.helm:not([hidden]){display:grid}.stage:has(.helm:not([hidden])) .info{bottom:104px}.stage:has(.helm:not([hidden])) .help{display:none}}
 @media(max-width:800px){
   header{display:grid;grid-template-columns:minmax(0,1fr) auto;height:auto;min-height:60px;padding:9px 13px;gap:7px 11px}
   .header-actions{display:contents}.toolbar{grid-column:1/-1;grid-row:2;justify-content:flex-start}.toolbar button{padding:6px 8px;font-size:.74rem}
-  #mode{grid-area:1/2;padding:7px 10px;font-size:.83rem}.brand{font-size:.83rem}.symbol{width:28px;height:28px}
+  .entry-actions{grid-area:1/2;gap:6px}#mode,#onboarding-open{padding:7px 10px;font-size:.83rem}.brand{font-size:.83rem}.symbol{width:28px;height:28px}
   main{grid-template-columns:minmax(0,1fr)}.intro{top:19px;left:16px}
   aside{position:absolute;inset:0 0 0 auto;z-index:2;width:min(340px,calc(100% - 20px));box-shadow:-10px 0 28px #07151f80}
   #guide{width:min(355px,calc(100% - 20px))}
@@ -54,7 +64,7 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 }
 @media(max-width:600px){
   header{padding-top:max(9px,env(safe-area-inset-top));padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}
-  #mode,.toolbar button{min-height:44px}
+  #mode,#onboarding-open,.toolbar button,#onboarding-card button{min-height:44px}
   main:has(:is(#editor,#guide):not([hidden])){grid-template-rows:minmax(0,1fr) minmax(0,66%)}
   main:has(#editor[data-expanded=true]:not([hidden])){grid-template-rows:clamp(76px,16%,128px) minmax(0,1fr)}
   :is(#editor,#guide){position:relative;inset:auto;width:100%;border-left:0;border-top:1px solid var(--edge);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px #07151f65}
@@ -99,16 +109,19 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <a class="brand" href="" aria-label="獅子座群島首頁"><span class="symbol" aria-hidden="true">♌︎</span>獅子座群島</a>
 <div class="header-actions">
 <nav class="toolbar" aria-label="場景操作">
-<button id="guide-open" type="button" aria-controls="guide" aria-expanded="false">作業導覽</button>
+<button id="guide-open" type="button" aria-controls="guide" aria-expanded="false">12 關作業</button>
 <button id="sound" aria-pressed="false">音效</button>
 <button id="tour" aria-pressed="false">環島導覽</button>
 <button id="sail" aria-pressed="false">自由航海</button>
 <button id="overview">全景</button>
 </nav>
+<div class="entry-actions">
+<button id="onboarding-open" type="button" aria-label="操作教學" aria-controls="onboarding" aria-expanded="false">教學</button>
 <button id="mode" class="primary" aria-controls="editor" aria-expanded="false">
 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M14.5 5v14"/></svg>
 <span id="mode-label">開啟編輯器</span>
 </button>
+</div>
 </div>
 </header>
 <main>
@@ -151,6 +164,14 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 </aside>
 <div id="notice" class="notice" role="status" hidden></div>
 </main>
+<div id="onboarding" hidden>
+<div id="onboarding-spotlight" aria-hidden="true" hidden></div>
+<section id="onboarding-card" role="dialog" aria-labelledby="onboarding-title" aria-describedby="onboarding-copy">
+<div class="onboarding-head"><p id="onboarding-count" aria-live="polite"></p><button id="onboarding-dismiss" type="button">先自己逛</button></div>
+<h2 id="onboarding-title"></h2><p id="onboarding-copy"></p>
+<div class="onboarding-actions"><button id="onboarding-prev" type="button" hidden>上一步</button><button id="onboarding-next" class="primary" type="button">開始教學</button></div>
+</section>
+</div>
 <noscript>請啟用 JavaScript 以顯示 3D 動態島。</noscript>
 </body>
 </html>
