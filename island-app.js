@@ -85,10 +85,10 @@ if (Object.keys(terrainAssets).length) {
       id, title, x: Number((Math.cos(angle) * orbit).toFixed(2)),
       z: Number((Math.sin(angle) * orbit).toFixed(2)), radius: 2.18,
       color, hero: false, terrain: 'satellite',
-      desc: type === 'bridge' ? '跨過石橋可返回中央的獅子宮。' : '與中央獅子宮之間有渡船往返。', url: '',
+      desc: type === 'bridge' ? '跨過石橋可返回中央的獅子宮。' : '點選島嶼即可進入近景。', url: '',
       building: { type: 'none', x: 0, z: 0, color: '#d8c6a7', size: 1, angle: 0 }, decor: [],
     });
-    initial.routes.push({ id: 'route-' + id, from: 'leo', to: id, type });
+    if (type === 'bridge') initial.routes.push({ id: 'route-' + id, from: 'leo', to: id, type });
   }
 }
 
@@ -199,6 +199,8 @@ function history(back) {
 
 const markers = new Map();
 const dots = new Map();
+const markerLayer = new T.Group();
+world.scene.add(markerLayer);
 function markerHeight(island) {
   const { building } = island;
   const roofHeight = { tower: 3.8, temple: 2.85, house: 1.9, none: 0 }[building.type];
@@ -238,7 +240,7 @@ function createMarker(title) {
   const sprite = new T.Sprite(material);
   sprite.center.set(.5, .15);
   sprite.name = title;
-  world.scene.add(sprite);
+  markerLayer.add(sprite);
   return { sprite, ratio: bitmap.width / bitmap.height, title };
 }
 
@@ -251,6 +253,7 @@ function removeMarker(id, { sprite }) {
 
 function rebuild() {
   world.rebuild(state);
+  world.setRoutePreview(selectedRoute);
   for (const [id, marker] of markers) {
     if (!world.islands.has(id)) removeMarker(id, marker);
   }
@@ -267,6 +270,7 @@ function rebuild() {
       if (marker?.title !== title) {
         if (marker) removeMarker(island.id, marker);
         marker = createMarker(title);
+        marker.sprite.userData.islandId = island.id;
         markers.set(island.id, marker);
       }
       marker.height = markerHeight(island);
@@ -389,12 +393,10 @@ function visit(id) {
 function selectIsland(id) {
   stopTour();
   if (sailing) stopSailing();
-  if (editing) {
-    selected = id;
-    selectedDecor = undefined;
-    tab = 'islands';
-    renderPanel();
-  }
+  selected = id;
+  selectedDecor = undefined;
+  tab = 'islands';
+  if (editing) renderPanel();
   visit(id);
   audio.chime();
 }
@@ -405,23 +407,31 @@ function hit(event) {
   const box = canvas.getBoundingClientRect();
   pointer.set(2 * (event.clientX - box.left) / box.width - 1, 1 - 2 * (event.clientY - box.top) / box.height);
   ray.setFromCamera(pointer, camera);
-  const picked = ray.intersectObject(world.islandLayer, true)[0]?.object;
+  const hits = ray.intersectObject(world.islandLayer, true);
+  const picked = ray.intersectObject(markerLayer, true, hits)[0]?.object;
   for (let node = picked; node; node = node.parent) {
     if (node.userData.islandId) return node.userData.islandId;
   }
 }
 let down;
-canvas.addEventListener('pointerdown', event => { down = [event.clientX, event.clientY]; });
+canvas.addEventListener('pointerdown', event => {
+  if (event.isPrimary && event.button === 0) down = event;
+});
 canvas.addEventListener('pointermove', event => {
-  hovered = lesson < 6 || editing || sailing || event.buttons ? undefined : hit(event);
-  canvas.style.cursor = hovered ? 'pointer' : event.buttons ? 'grabbing' : 'grab';
+  const island = event.buttons ? undefined : hit(event);
+  hovered = lesson < 6 || editing || sailing ? undefined : island;
+  canvas.style.cursor = island ? 'pointer' : event.buttons ? 'grabbing' : 'grab';
 });
 canvas.addEventListener('pointerleave', () => { hovered = undefined; });
 canvas.addEventListener('pointerup', event => {
-  if (!down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 6 || sailing) return;
+  if (down?.pointerId !== event.pointerId) return;
+  const start = down;
+  down = undefined;
+  if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6) return;
   const island = hit(event);
   if (island) selectIsland(island);
 });
+canvas.addEventListener('pointercancel', () => { down = undefined; });
 controls.addEventListener('start', stopTour);
 
 function stopTour() {
@@ -450,7 +460,7 @@ function startSailing() {
   closeInfo();
   travel = null;
   controls.enabled = false;
-  world.player.visible = true;
+  world.setSailing(true);
   const home = state.islands.find(island => island.hero) ?? state.islands[0];
   const route = state.routes.find(item => item.type === 'boat' && (item.from === home?.id || item.to === home?.id)
     && !world.routeIssues.has(item.id));
@@ -468,14 +478,14 @@ function startSailing() {
   sailing = { speed: 0, near: null };
   $('sail').setAttribute('aria-pressed', 'true');
   $('helm').hidden = false;
-  $('help').textContent = 'WASD／方向鍵駕船 · Esc 離開';
+  $('help').textContent = 'WASD／方向鍵駕船 · 點選島嶼靠岸 · Esc 離開';
   canvas.focus({ preventScroll: true });
   syncGuideButtons();
 }
 function stopSailing() {
   sailing = undefined;
   keys.clear();
-  world.player.visible = false;
+  world.setSailing(false);
   world.wake.visible = false;
   controls.enabled = true;
   $('sail').setAttribute('aria-pressed', 'false');
@@ -900,7 +910,11 @@ function renderRoutes() {
   if (!route) return;
   const grid = pane('grid');
   const options = state.routes.map((item, i) => [item.id, '連線 ' + (i + 1)]);
-  field(grid, '目前連線', 'select', route.id, id => { selectedRoute = id; renderPanel(); }, { options });
+  field(grid, '目前連線', 'select', route.id, id => {
+    selectedRoute = id;
+    world.setRoutePreview(id);
+    renderPanel();
+  }, { options });
   field(grid, '通行方式', 'select', route.type, value => commit(() => { route.type = value; }, { panel: true }), { options: routeTypes });
   for (const [key, other, label] of [['from', 'to', '起點'], ['to', 'from', '終點']]) {
     field(grid, label, 'select', route[key], value => commit(() => { route[key] = value; }, { panel: true }),

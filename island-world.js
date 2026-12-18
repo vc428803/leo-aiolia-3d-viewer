@@ -214,24 +214,24 @@ function architecture(root, config) {
   return { windows, beam };
 }
 
-export function boat(parent, flying = false) {
+function boat(parent) {
   const group = new T.Group();
   parent.add(group);
-  const hull = mesh(group, new T.SphereGeometry(1, 10, 6), flying ? 0x7f5f88 : 0x9a5735, { flatShading: true });
+  const hull = mesh(group, new T.SphereGeometry(1, 10, 6), 0x9a5735, { flatShading: true });
   hull.scale.set(.40, .24, .79);
   hull.position.y = .13;
   box(group, .53, .055, .90, 0xe6ad66, 0, .29, 0);
   cylinder(group, .026, .026, 1.02, 0x69492d, 0, .79, 0, 6);
   const sail = new T.Shape();
   sail.moveTo(0, 0); sail.lineTo(.63, 0); sail.lineTo(0, .76); sail.closePath();
-  const cloth = mesh(group, new T.ShapeGeometry(sail), flying ? 0xdab5ed : 0xffecd0, { side: T.DoubleSide });
+  const cloth = mesh(group, new T.ShapeGeometry(sail), 0xffecd0, { side: T.DoubleSide });
   cloth.position.set(0, .40, .03);
   cloth.rotation.y = Math.PI / 2;
-  if (flying) {
-    const float = mesh(group, new T.SphereGeometry(1, 12, 8), 0xe3aca2);
-    float.scale.set(.31, .29, .67);
-    float.position.y = 1.65;
-  }
+  const balloon = mesh(group, new T.SphereGeometry(1, 12, 8), 0xe3aca2);
+  balloon.name = 'airship-balloon';
+  balloon.scale.set(.31, .29, .67);
+  balloon.position.y = 1.65;
+  balloon.visible = false;
   for (const part of group.children) part.castShadow = false;
   return group;
 }
@@ -505,6 +505,7 @@ export class IslandWorld {
     this.effects.add(this.fireflies, this.snow, this.rain);
     this.birds = Array.from({ length: stage >= 3 ? 6 : 0 }, () => makeBird(this.scene));
     this.player = boat(this.effects);
+    this.balloon = this.player.getObjectByName('airship-balloon');
     this.player.userData.playerBoat = true;
     this.player.visible = false;
     this.wake = particles(40, 0xffffff, .23, glow);
@@ -658,6 +659,33 @@ export class IslandWorld {
       this.floaters.push(group);
     }
     for (const item of state.routes) this.addRoute(item);
+    this.setRoutePreview(this.previewRoute);
+  }
+
+  setRoutePreview(id) {
+    this.previewRoute = id;
+    const route = this.transports.find(item => item.id === id) ?? this.transports[0];
+    if (this.vesselRoute === route) return;
+    this.vesselRoute = route;
+    if (route) route.departed = undefined;
+    this.updateVesselMode();
+  }
+
+  setSailing(active) {
+    this.sailing = active;
+    this.updateVesselMode();
+  }
+
+  updateVesselMode() {
+    const route = this.sailing ? undefined : this.vesselRoute;
+    this.player.visible = this.sailing || Boolean(route);
+    this.balloon.visible = Boolean(route?.flying);
+    this.player.userData.routeId = route?.id;
+    if (route) {
+      this.player.position.copy(route.start);
+      this.player.position.y = route.flying ? 2.7 : WATER_Y;
+      this.player.rotation.set(0, route.angle, 0);
+    }
   }
 
   addRoute(item) {
@@ -706,10 +734,7 @@ export class IslandWorld {
     const end = new T.Vector3(arrival.x, SURFACE, arrival.y);
     const angle = Math.atan2(direction.x, direction.y);
     const crossing = Math.max(3.4, start.distanceTo(end) / (flying ? 3.7 : 2.25));
-    const offset = item.id === 'ferry' ? 0 : (angle / Math.PI + 1) * .45;
-    const object = boat(this.routeLayer, flying);
-    object.userData.routeId = item.id;
-    this.transports.push({ start, end, angle, crossing, offset, flying, object });
+    this.transports.push({ id: item.id, start, end, angle, crossing, flying });
   }
 
   updateBridge(bridge) {
@@ -799,16 +824,17 @@ export class IslandWorld {
       floater.position.y = this.waterAt(floater.position.x, floater.position.z, time);
       floater.rotation.z = Math.sin(time * waveSpeed * 1.6 + floater.position.x) * .13;
     }
-    for (const item of this.transports) {
+    const item = this.vesselRoute;
+    if (item && !this.sailing) {
       item.departed ??= time;
-      const leg = (time - item.departed) / item.crossing + item.offset;
+      const leg = (time - item.departed) / item.crossing;
       const fraction = leg % 1;
       const eased = fraction * fraction * (3 - 2 * fraction);
       const returning = Math.floor(leg) % 2 !== 0;
-      item.object.position.copy(item.start).lerp(item.end, returning ? 1 - eased : eased);
-      const { x, z } = item.object.position;
-      item.object.position.y = item.flying ? 2.7 + .22 * Math.sin(time * 1.6) : this.waterAt(x, z, time);
-      item.object.rotation.y = item.angle + (returning ? Math.PI : 0);
+      this.player.position.copy(item.start).lerp(item.end, returning ? 1 - eased : eased);
+      const { x, z } = this.player.position;
+      this.player.position.y = item.flying ? 2.7 + .22 * Math.sin(time * 1.6) : this.waterAt(x, z, time);
+      this.player.rotation.y = item.angle + (returning ? Math.PI : 0);
     }
     this.birds.forEach(({ bird, wings }, i) => {
       const source = entries[i % Math.max(1, entries.length)]?.island;

@@ -400,6 +400,8 @@ try {
         assert.equal(await run('helpers.find(n=>n.userData.terrain==="main").length'), 1);
         assert.equal(await run('helpers.find(n=>n.userData.terrain==="satellite").length'), 11);
         assert.equal(await run('helpers.find(n=>n.userData.terrain==="bridge").length'), 6);
+        assert.equal(await run('helpers.find(n=>n.userData.playerBoat && n.visible).length'), 1);
+        assert.equal(await run('helpers.route("ferry").uuid'), await run('helpers.player().uuid'));
         assert.ok(await run('helpers.find(n=>n.userData.terrain==="satellite").every(n=>Math.hypot(n.parent.position.x,n.parent.position.z)>22)'));
         assert.equal(await run('new Set(helpers.find(n=>n.userData.sharedGeometry).map(n=>n.geometry.uuid)).size'), 3);
         assert.equal(await run('document.querySelector("canvas").dataset.footHeight'), await run('document.querySelector("canvas").dataset.platformHeight'));
@@ -524,6 +526,7 @@ try {
         await page.screenshot(mode+'-bridge');
         for (const mode of ['boat','air']) {
           await set('通行方式',mode);
+          assert.equal(await run('helpers.route("ferry").uuid'), await run('helpers.player().uuid'));
           const before = await run('helpers.route("ferry").position.toArray()');
           await until(mode+' movement', async () => {
             const p = await run('helpers.route("ferry").position.toArray()');
@@ -712,9 +715,12 @@ try {
         await click('#tour');
       });
 
-      await check(10, 'WASD and arrow steering, chase camera, animated white wake and proximity card', async () => {
+      await check(10, 'Single vessel, manual sailing, and direct island landing from the water', async () => {
         await edit(); await panel('routes'); await set('通行方式','boat'); await visit();
+        const vessel = await run('helpers.route("ferry").uuid');
         await click('#sail');
+        assert.equal(await run('helpers.player().uuid'),vessel);
+        assert.equal(await run('helpers.route("ferry")'),undefined);
         const before = await run('helpers.player().rotation.y');
         await key('keyDown','ArrowLeft');
         await until('arrow steering', async()=>Math.abs(await run('helpers.player().rotation.y')-before)>.13);
@@ -732,9 +738,17 @@ try {
           assert.notDeepEqual(await run('audit.camera.position.toArray()'),camera);
           assert.ok(await run('helpers.points(40).geometry.attributes.position.version')>1);
           await page.screenshot(mode+'-sailing');
+          await key('keyUp','w');
+          const [x,y] = await run('helpers.worldXY(20.8,1.1,-10.4)');
+          await cursor('mousePressed',x,y,{button:'left',clickCount:1});
+          await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
+          await until('clicking the island leaves sailing', () => run('helpers.id("sail").getAttribute("aria-pressed")==="false" && helpers.id("info-title").textContent==="白羊宮"'));
+          assert.equal(await run('helpers.route("ferry").uuid'),vessel);
+          await edit();
+          assert.equal(await get('目前島嶼'),'beacon');
         } finally {
           await key('keyUp','w');
-          await click('#sail');
+          if (await run('helpers.id("sail").getAttribute("aria-pressed")==="true"')) await click('#sail');
           await edit(); await panel('routes'); await set('通行方式','bridge');
         }
       });
