@@ -1,0 +1,531 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const address = process.argv[2] || 'https://vc428803.github.io/leo-aiolia-3d-viewer/';
+const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
+const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
+const submission = resolve(process.argv[3] || 'island-submission/學號_3D動態島.html');
+const through = Number(process.env.WORKSHEET_THROUGH ?? 12);
+const chromePath = process.env.CHROME_BINARY || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const out = await mkdtemp(join(tmpdir(), 'island-worksheet-'));
+const sockets = [];
+const report = { publicUrl, submission, evidence: out, cases: [] };
+console.log('Evidence: ' + out);
+
+async function until(label, check, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(120);
+  }
+  throw new Error('Timeout: ' + label);
+}
+
+function debuggerSocket(url) {
+  const socket = new WebSocket(url);
+  sockets.push(socket);
+  return new Promise((accept, reject) => {
+    const requests = new Map();
+    const events = new Map();
+    let id = 0;
+    socket.onerror = reject;
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.method) {
+        for (const handler of events.get(message.method) ?? []) handler(message.params);
+        return;
+      }
+      requests.get(message.id)?.(message);
+      requests.delete(message.id);
+    };
+    socket.onopen = () => accept({
+      on(method, handler) {
+        events.set(method, [...(events.get(method) ?? []), handler]);
+      },
+      send(method, params = {}) {
+        return new Promise((resolve, reject) => {
+          const current = ++id;
+          requests.set(current, result => result.error ? reject(Error(result.error.message)) : resolve(result.result));
+          socket.send(JSON.stringify({ id: current, method, params }));
+        });
+      },
+    });
+  });
+}
+
+const observe = `
+(() => {
+  const audit = window.audit = { audio: { context: [], sources: [], gains: [], tones: [] } };
+  const hook = window.__THREE_DEVTOOLS__ = new EventTarget();
+  hook.addEventListener('observe', ({ detail }) => {
+    if (detail.isScene) return;
+    if (!detail.domElement || typeof detail.render !== 'function') return;
+    const render = detail.render;
+    detail.render = function(scene, camera) {
+      const result = render.call(this, scene, camera);
+      if (this.domElement.isConnected) Object.assign(audit, { scene, camera, renderer: this });
+      return result;
+    };
+  });
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function(target, ...io) {
+    if (target instanceof AudioDestinationNode) {
+      audit.audio.analyser = this.context.createAnalyser();
+      connect.call(this, audit.audio.analyser);
+      connect.call(audit.audio.analyser, target);
+      return target;
+    }
+    return connect.call(this, target, ...io);
+  };
+  window.AudioContext = class extends AudioContext {
+    constructor(...args) { super(...args); audit.audio.context.push(this); }
+    createBufferSource() { const n = super.createBufferSource(); audit.audio.sources.push(n); return n; }
+    createGain() { const n = super.createGain(); audit.audio.gains.push(n); return n; }
+    createOscillator() { const n = super.createOscillator(); audit.audio.tones.push(n); return n; }
+  };
+  window.helpers = {
+    id: id => document.getElementById(id),
+    field: label => [...document.querySelectorAll('#fields label')].find(node => node.firstChild.textContent === label)?.lastElementChild,
+    click: selector => document.querySelector(selector).click(),
+    press: text => {
+      const node = [...document.querySelectorAll('#fields button')].find(button => button.textContent === text);
+      if (!node || node.disabled) throw new Error('Unavailable button: ' + text);
+      node.click();
+    },
+    tab: name => document.querySelector('[data-tab="' + name + '"]').click(),
+    set(label, value, commit = true) {
+      const node = this.field(label);
+      if (!node) throw new Error('Unavailable field: ' + label);
+      node.focus();
+      if (node.type === 'checkbox') node.checked = value; else node.value = value;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      if (commit) node.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    get(label) {
+      const node = this.field(label);
+      return node.type === 'checkbox' ? node.checked : node.value;
+    },
+    group: id => audit.scene.children.flatMap(node => node.children).find(node => node.userData.islandId === id),
+    find(filter) {
+      const found = [];
+      audit.scene.traverse(node => { if (filter(node)) found.push(node); });
+      return found;
+    },
+    sea() { return this.find(n => !!n.material?.uniforms?.amplitude)[0]; },
+    bird() { return audit.scene.children.find(n => n.isGroup && n.children.length === 3 && n.children.slice(0,2).every(w => w.isGroup) && n.children[2].geometry?.type === 'SphereGeometry'); },
+    transport() { return this.find(n => n.isGroup && n.visible && n.children.some(c => c.geometry?.type === 'ShapeGeometry'))[0]; },
+    points(count) { return this.find(n => n.isPoints && n.geometry.attributes.position.count === count)[0]; },
+    worldXY(x, y, z) {
+      const camera = audit.camera;
+      const p = camera.position.clone().set(x,y,z).project(camera);
+      const bounds = audit.renderer.domElement.getBoundingClientRect();
+      return [Math.round(bounds.left+(1+p.x)*bounds.width/2), Math.round(bounds.top+(1-p.y)*bounds.height/2)];
+    },
+    power() {
+      const detector = audit.audio.analyser;
+      if (!detector) return 0;
+      const values = new Float32Array(detector.fftSize);
+      detector.getFloatTimeDomainData(values);
+      return Math.sqrt(values.reduce((sum, sample) => sum + sample * sample,0) / values.length);
+    }
+  };
+})();
+`;
+
+const browserProcess = spawn(chromePath, [
+  '--headless=new', '--no-first-run', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+  '--user-data-dir=' + join(out, 'chrome'), '--remote-debugging-port=0', 'about:blank',
+], { stdio: 'ignore' });
+const launchFailure = once(browserProcess, 'error').then(([error]) => { throw error; });
+let browser;
+
+try {
+  let port;
+  await Promise.race([launchFailure, until('Chrome debugging port', async () => {
+    try { port = (await readFile(join(out, 'chrome', 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim(); }
+    catch {}
+    return Boolean(port);
+  })]);
+  const endpoint = 'http://127.0.0.1:' + port;
+  browser = await debuggerSocket((await (await fetch(endpoint + '/json/version')).json()).webSocketDebuggerUrl);
+
+  async function tab(offline, directory = out) {
+    const { browserContextId } = await browser.send('Target.createBrowserContext');
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const target = (await (await fetch(endpoint + '/json/list')).json()).find(it => it.id === targetId);
+    const chrome = await debuggerSocket(target.webSocketDebuggerUrl);
+    const errors = [];
+    const network = [];
+    chrome.on('Runtime.exceptionThrown', event => errors.push(event.exceptionDetails));
+    chrome.on('Network.requestWillBeSent', event => network.push(event.request.url));
+    const call = chrome.send;
+    await call('Page.enable');
+    await call('Runtime.enable');
+    await call('Network.enable');
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: observe });
+    if (offline) await call('Network.emulateNetworkConditions', {
+      offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+    });
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory, browserContextId });
+
+    async function run(expression) {
+      const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+      return result.result.value;
+    }
+
+    async function load(url) {
+      const result = await call('Page.navigate', { url });
+      assert.ok(!result.errorText, result.errorText);
+      await until('rendered textured character', () => run('Boolean(audit.scene && document.querySelector("canvas")?.dataset.hero === "ready")'), 35000);
+    }
+
+    async function screenshot(name) {
+      const { data } = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(join(out, name + '.png'), Buffer.from(data, 'base64'));
+    }
+
+    return { run, call, load, screenshot, errors, network, close: () => browser.send('Target.disposeBrowserContext', { browserContextId }) };
+  }
+
+  for (const [mode, url] of [['online', publicUrl], ['offline', pathToFileURL(submission).href]]) {
+    const directory = join(out, mode);
+    await mkdir(directory);
+    const page = await tab(mode === 'offline', directory);
+    const run = page.run;
+    const statement = source => run('(() => {const h=helpers; ' + source + '})()');
+    const set = (field, value, commit = true) => statement('h.set(' + JSON.stringify(field) + ',' + JSON.stringify(value) + ',' + commit + ');');
+    const get = field => statement('return h.get(' + JSON.stringify(field) + ');');
+    const edit = () => statement('if(h.id("editor").hidden) h.id("mode").click();');
+    const visit = () => statement('if(!h.id("editor").hidden) h.id("mode").click();');
+    const panel = name => statement('h.tab(' + JSON.stringify(name) + ');');
+    const press = name => statement('h.press(' + JSON.stringify(name) + ');');
+    const click = selector => statement('h.click(' + JSON.stringify(selector) + ');');
+    const select = id => set('目前島嶼', id);
+    const warning = () => run('document.querySelector(".route-issue")?.textContent');
+    const cursor = (type, x, y, other = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...other });
+    const key = (type, text, modifiers = 0) => page.call('Input.dispatchKeyEvent', {
+      type, key: text, code: text.startsWith('Arrow') ? text : 'Key' + text.toUpperCase(),
+      windowsVirtualKeyCode: text.startsWith('Arrow') ? { ArrowUp: 38, ArrowLeft: 37, ArrowDown: 40, ArrowRight: 39 }[text] : text.toUpperCase().charCodeAt(0),
+      modifiers,
+    });
+    const pointId = () => get('目前島嶼');
+    let custom;
+
+    async function check(level, name, action) {
+      if (level > through) return;
+      try {
+        await action();
+        report.cases.push({ mode, level, name, pass: true });
+        console.log(mode + ' L' + level + ' PASS ' + name);
+      } catch (error) {
+        const message = error.message;
+        report.cases.push({ mode, level, name, pass: false, message });
+        console.log(mode + ' L' + level + ' FAIL ' + name + ': ' + message.replaceAll('\n',' '));
+      }
+    }
+
+    try {
+      await page.load(url);
+      await check(1, 'Ocean, six-sided island, textured hero, orbit and wheel zoom', async () => {
+        assert.equal(await run('document.querySelector("#editor").hidden'), true);
+        assert.equal(await run('typeof helpers.sea().material.uniforms.time.value'), 'number');
+        assert.equal(await run('helpers.group("leo").children[0].geometry.parameters.radialSegments'), 6);
+        assert.equal(await run('document.querySelector("canvas").dataset.footHeight'), await run('document.querySelector("canvas").dataset.platformHeight'));
+        const before = await run('audit.camera.position.toArray()');
+        await cursor('mousePressed', 645, 360, { button: 'left', clickCount: 1 });
+        await cursor('mouseMoved', 730, 371, { buttons: 1 });
+        await cursor('mouseReleased', 730, 371, { button: 'left', clickCount: 1 });
+        await until('orbit', async () => JSON.stringify(await run('audit.camera.position.toArray()')) !== JSON.stringify(before));
+        const beforeZoom = await run('audit.camera.position.length()');
+        await cursor('mouseWheel', 725, 375, { deltaX: 0, deltaY: -420 });
+        await until('wheel zoom', async () => Math.abs(await run('audit.camera.position.length()') - beforeZoom) > .25);
+      });
+      await check(1, 'Add island, edit coordinates, radius, color, title, summary and URL without orbiting', async () => {
+        await edit();
+        await panel('islands');
+        await delay(1300);
+        const before = await run('audit.camera.quaternion.toArray()');
+        await press('新增島嶼');
+        custom = await pointId();
+        assert.ok(custom && !['leo', 'beacon'].includes(custom));
+        for (const [label,value] of [['X 位置',14],['Z 位置',6],['島嶼半徑',3.4],['地表顏色','#547b67'],
+          ['網頁標題','驗收島'],['簡介','驗收用簡介'],['網頁連結','https://example.org/island']]) await set(label,value);
+        const id = JSON.stringify(custom);
+        const island = await run(`(() => {const g=helpers.group(${id});return [g.position.x,g.position.z,g.children[1].geometry.parameters.radiusTop,g.children[2].material.color.getHexString()]})()`);
+        assert.deepEqual(island, [14,6,3.4,'547b67'], 'Scene geometry and material match the island controls');
+        const after = await run('audit.camera.quaternion.toArray()');
+        assert.ok(Math.hypot(...after.map((value,i)=>value-before[i])) < .003, 'Panel input must not move the settled camera');
+        assert.equal(await get('網頁標題'), '驗收島');
+        assert.equal(await get('簡介'), '驗收用簡介');
+        assert.equal(await get('網頁連結'), 'https://example.org/island');
+      });
+
+      await check(2, 'Building shape, size, direction, local position and color', async () => {
+        for (const [label,value] of [['形狀','tower'],['大小',1.2],['方向（度）',35],['島內 X',.38],['島內 Z',-.42],['顏色','#b09071']]) await set(label,value);
+        const data = await run(`(() => {const b=helpers.group(${JSON.stringify(custom)}).children.find(n=>n.isGroup);return [b.position.x,b.position.z,b.scale.x,b.rotation.y,b.children[1].material.color.getHexString(),b.children[1].geometry.type]})()`);
+        assert.deepEqual(data, [.38,-.42,1.2,35*Math.PI/180,'b09071','CylinderGeometry']);
+      });
+      await check(2, 'Save, reload, restore building and webpage link', async () => {
+        assert.equal(await run('document.querySelector("#save").hidden'), false, 'The offline editor hides Save');
+        await click('#save');
+        await until('save notice', () => run('document.querySelector("#notice").textContent.includes("已存")'));
+        await page.load(url);
+        await edit(); await panel('islands'); await select(custom);
+        for (const [label,value] of [['形狀','tower'],['方向（度）','35'],['網頁連結','https://example.org/island']]) assert.equal(await get(label),value);
+      });
+
+      await check(3, 'Trees, flowers and rocks added, moved, resized and deleted', async () => {
+        for (const label of ['+樹木','+花朵','+岩石']) await press(label);
+        const groups = () => run(`helpers.group(${JSON.stringify(custom)}).children.filter(n=>n.isGroup).length`);
+        assert.equal(await groups(), 4);
+        const sceneSize = await get('選取景物');
+        const decorInputs = await run('Array.from(document.querySelectorAll("#fields label")).filter(n => n.firstChild.textContent==="島內 X").length');
+        assert.equal(decorInputs, 2);
+        const setDecor = async (label,value) => statement(`const node=[...document.querySelectorAll('#fields label')].filter(n=>n.firstChild.textContent===${JSON.stringify(label)}).at(-1).lastElementChild;node.value=${value};node.dispatchEvent(new Event('change',{bubbles:true}));`);
+        await setDecor('大小',2.3);
+        await setDecor('島內 X',9);
+        await setDecor('島內 Z',-9);
+        const root = await run(`(() => {const g=helpers.group(${JSON.stringify(custom)}).children.filter(n=>n.isGroup).at(-1);return [g.position.x,g.position.y,g.position.z,g.scale.x]})()`);
+        assert.equal(root[1], .68);
+        assert.equal(root[3], 2.3);
+        assert.ok(Math.hypot(root[0],root[2]) < 3.4*.89);
+        assert.equal(await get('選取景物'), sceneSize);
+        await press('刪除景物');
+        assert.equal(await groups(), 3);
+      });
+      await check(3, 'Bird flight and saved nature after reload', async () => {
+        const bird = await run('helpers.bird().position.toArray()');
+        await until('bird flight', async () => JSON.stringify(await run('helpers.bird().position.toArray()')) !== JSON.stringify(bird));
+        assert.equal(await run('document.querySelector("#save").hidden'), false, 'Offline cannot save scenery');
+        await click('#save');
+        await page.load(url);
+        await edit(); await panel('islands'); await select(custom);
+        assert.equal(await run('helpers.field("選取景物").options.length'),2);
+      });
+
+      await check(4, 'Three time presets change sky and primary light', async () => {
+        await panel('world');
+        const values = [];
+        for (const time of ['dawn','day','night']) {
+          await set('時間',time);
+          values.push(await run('JSON.stringify([audit.scene.background.getHex(),helpers.find(n=>n.isDirectionalLight)[0].position.toArray(),helpers.find(n=>n.isDirectionalLight)[0].intensity])'));
+        }
+        assert.equal(new Set(values).size,3);
+      });
+      await check(4, 'Clear, rain, fog, snow and live wave amplitude/speed sliders', async () => {
+        await set('天氣','clear');
+        const clearFog = await run('audit.scene.fog.density');
+        await set('天氣','rain'); assert.equal(await run('helpers.find(n=>n.isLineSegments)[0].visible'),true);
+        await set('天氣','fog'); assert.ok(await run('audit.scene.fog.density') > clearFog*2);
+        await set('天氣','snow'); assert.equal(await run('helpers.points(540).visible'),true);
+        await set('天氣','clear'); assert.equal(await run('helpers.points(540).visible'),false);
+        await set('海浪高度',.21,false); await set('海浪速度',1.9,false);
+        await until('wave inputs take effect before change', async () => JSON.stringify(await run('[helpers.sea().material.uniforms.amplitude.value,helpers.sea().material.uniforms.speed.value]')) === '[0.21,1.9]');
+        await set('海浪高度',.18); await set('海浪速度',1.6);
+      });
+
+      await check(5, 'Place drifting buoy and reef; sample actual water-level motion', async () => {
+        await panel('routes');
+        await press('+浮標'); await set('X 位置',16); await set('Z 位置',-8);
+        const buoy = () => run('helpers.find(n=>n.isGroup && n.position.x===16 && n.position.z===-8)[0].position.y');
+        const height = await buoy();
+        await until('buoy wave motion', async () => Math.abs(await buoy() - height) > .025);
+        await press('+礁石'); await set('X 位置',17); await set('Z 位置',-7);
+        assert.equal(await run('helpers.find(n=>n.isGroup && n.position.x===17 && n.position.z===-7).length'),1);
+      });
+      await check(5, 'Bridge top touches both hex shores; boat and airship travel', async () => {
+        await set('通行方式','bridge');
+        assert.equal(await warning(),undefined);
+        const joints = await run(`(() => {
+          const d=helpers.find(n=>n.isMesh && n.geometry.attributes.color)[0].geometry.attributes.position;
+          return [[0,0,4.7],[9.4,-4.4,2.9]].map(([x,z,r])=>{
+            let matched=0;
+            for(let i=0;i<d.count;i++){
+              if(Math.abs(d.getY(i)-.68)>1e-6)continue;
+              const edge=Math.max(...Array.from({length:6},(_,n)=>{const a=Math.PI/6+n*Math.PI/3;return (d.getX(i)-x)*Math.sin(a)+(d.getZ(i)-z)*Math.cos(a)}));
+              if(Math.abs(edge-r*.89*Math.cos(Math.PI/6))<1e-5)matched++;
+            }
+            return matched;
+          });
+        })()`);
+        assert.ok(joints.every(count=>count>=2));
+        await page.screenshot(mode+'-bridge');
+        for (const mode of ['boat','air']) {
+          await set('通行方式',mode);
+          const before = await run('helpers.transport().position.toArray()');
+          await until(mode+' movement', async () => {
+            const p = await run('helpers.transport().position.toArray()');
+            return Math.hypot(p[0]-before[0],p[2]-before[2]) > .14;
+          });
+          assert.equal(await run('helpers.transport().position.y > 1.5'),mode==='air');
+        }
+        await set('通行方式','bridge');
+      });
+
+      await check(6, 'Visitor panel hidden, hover rises and glows, click and post-flight orbit', async () => {
+        await visit();
+        await click('#overview');
+        await delay(1200);
+        assert.equal(await run('document.querySelector("#editor").hidden'),true);
+        const [x,y] = await run('helpers.worldXY(.2,.68,2.95)');
+        await cursor('mouseMoved',x,y);
+        await until('hover rises and glows', () => run('helpers.group("leo").position.y>.07 && helpers.group("leo").children[2].material.emissiveIntensity>.12'));
+        await cursor('mousePressed',x,y,{button:'left',clickCount:1});
+        await cursor('mouseReleased',x,y,{button:'left',clickCount:1});
+        await until('info card', () => run('!document.querySelector("#info").hidden && document.querySelector("#info-title").textContent==="獅子宮"'));
+        assert.match(await run('document.querySelector("#info-link").href'),/character\.html$/);
+        await delay(1150);
+        const bearing = await run('document.querySelector("#bearing").style.transform');
+        await cursor('mousePressed',660,355,{button:'left',clickCount:1});
+        await cursor('mouseMoved',750,375,{buttons:1});
+        await cursor('mouseReleased',750,375,{button:'left',clickCount:1});
+        await until('post-flight orbit', async () => (await run('document.querySelector("#bearing").style.transform')) !== bearing);
+      });
+
+      await check(7, 'Web Audio switch, sea signal, three weather tracks and click chime', async () => {
+        await click('#sound');
+        await until('analyser receives audio', () => run('audit.audio.context[0]?.state==="running" && audit.audio.sources.length===4 && helpers.power()>.0001'));
+        await click('.map-dot');
+        assert.equal(await run('audit.audio.tones.length'),3);
+        await edit(); await panel('world');
+        for (const [weather,index] of [['rain',2],['snow',3],['fog',4]]) {
+          await set('天氣',weather);
+          await until(weather+' audio', () => run('audit.audio.gains['+index+'].gain.value>.12 && helpers.power()>.0001'));
+        }
+        await set('天氣','clear');
+        await click('#sound');
+        await until('switch mutes audio', () => run('audit.audio.context[0].state==="suspended"'));
+      });
+      await check(7, 'Low-poly, cyberpunk and pastel each render with their own palette and lights', async () => {
+        const palettes = [];
+        for (const style of ['low','neon','pastel']) {
+          await set('世界風格',style);
+          palettes.push(await run('audit.scene.background.getHex()'));
+          assert.equal(await run('helpers.find(n=>n.isPointLight).length>0'),style==='neon');
+        }
+        assert.equal(new Set(palettes).size,3);
+        await set('世界風格','neon');
+      });
+
+      await check(8, 'World-space camera-facing sprite, warm window, fireflies and rotating beam', async () => {
+        const sprites = await run('helpers.find(n=>n.isSprite).map(n=>[n.name,n.material.sizeAttenuation])');
+        assert.deepEqual(sprites.map(entry=>entry[1]),[false,false,false]);
+        assert.ok(sprites.some(entry=>entry[0]==='獅子宮'));
+        await set('時間','night');
+        assert.equal(await run('helpers.points(85).visible'),true);
+        assert.equal(await run('helpers.find(n=>n.isMesh && n.material.emissiveIntensity>3).length>0'),true);
+        const beam = 'helpers.find(n=>n.isMesh && n.material.blending===2 && n.geometry.type==="ConeGeometry")[0].parent';
+        assert.equal(await run(beam+'.visible'),true);
+        const angle = await run(beam+'.rotation.y');
+        await until('beam rotation', async()=>Math.abs(await run(beam+'.rotation.y')-angle)>.12);
+        await page.screenshot(mode+'-night');
+      });
+
+      await check(9, 'Mini-map points and heading; jump to island and automatic tour', async () => {
+        await visit();
+        assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
+        assert.equal(await run('document.querySelector("#bearing").style.transform.includes("rotate")'),true);
+        await click('.map-dot[aria-label="驗收島"]');
+        assert.equal(await run('document.querySelector("#info-title").textContent'),'驗收島');
+        assert.equal(await run('document.querySelector("#info-link").href'),'https://example.org/island');
+        await click('#tour');
+        for (const title of ['獅子宮','晨星燈塔','驗收島']) await until('tour to '+title, () => run('document.querySelector("#info-title").textContent==='+JSON.stringify(title)),13000);
+        await click('#tour');
+      });
+
+      await check(10, 'WASD and arrow steering, chase camera, animated white wake and proximity card', async () => {
+        await click('#sail');
+        const before = await run('helpers.transport().rotation.y');
+        await key('keyDown','ArrowLeft');
+        await until('arrow steering', async()=>Math.abs(await run('helpers.transport().rotation.y')-before)>.13);
+        await key('keyUp','ArrowLeft');
+        // Start again to approach the island along its centerline.
+        await click('#sail'); await click('#sail');
+        const boat = await run('helpers.transport().position.toArray()');
+        const camera = await run('audit.camera.position.toArray()');
+        await key('keyDown','w');
+        try {
+          await until('moving boat and wake', () => run('helpers.points(40).visible'));
+          await until('automatic card on approach', () => run('!document.querySelector("#info").hidden && document.querySelector("#info-title").textContent==="獅子宮"'),17000);
+          assert.notDeepEqual(await run('helpers.transport().position.toArray()'),boat);
+          assert.notDeepEqual(await run('audit.camera.position.toArray()'),camera);
+          assert.ok(await run('helpers.points(40).geometry.attributes.position.version')>1);
+          await page.screenshot(mode+'-sailing');
+        } finally {
+          await key('keyUp','w');
+          await click('#sail');
+        }
+      });
+
+      await check(11, 'Undo and redo in a focused field, deletion history and hex snapping', async () => {
+        await edit(); await panel('islands'); await select(custom);
+        await set('X 位置',12.4);
+        await key('keyDown','z',2); await key('keyUp','z',2);
+        assert.equal(await get('X 位置'),'14');
+        await statement('h.field("X 位置").focus()');
+        await key('keyDown','y',2); await key('keyUp','y',2);
+        assert.equal(await get('X 位置'),'12.4');
+        await panel('world'); await set('六角網格自動對齊',true);
+        await panel('islands'); await set('X 位置',13.2);
+        const [x,z] = [Number(await get('X 位置')),Number(await get('Z 位置'))];
+        const r = z / 5.4, q = x / (3.6*Math.sqrt(3)) - r/2;
+        assert.ok(Math.abs(r-Math.round(r))<.003 && Math.abs(q-Math.round(q))<.003);
+        await press('刪除島嶼');
+        assert.equal(await run('document.querySelectorAll(".map-dot").length'),2);
+        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
+        await click('#redo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),2);
+        await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),3);
+      });
+
+      await check(12, 'Download and reopen edited standalone HTML in a new offline incognito context', async () => {
+        await click('#export');
+        const name = '學號_3D動態島.html';
+        await until('finished HTML download', async()=> (await readdir(directory)).includes(name) && (await stat(join(directory,name))).size>17_000_000);
+        const source = await readFile(join(directory,name),'utf8');
+        const data = JSON.parse(source.match(/<script id="island-seed" type="application\/json">([^<]+)/)[1]);
+        assert.equal(data.state.islands.length,3);
+        assert.equal(data.state.islands.find(it=>it.id===custom).building.type,'tower');
+        assert.equal(data.state.islands.find(it=>it.id===custom).decor.length,2);
+        assert.equal(data.state.world.style,'neon');
+        assert.equal(data.state.routes[0].type,'bridge');
+        assert.ok(data.model.startsWith('data:'));
+        const clean = await tab(true);
+        try {
+          await clean.load(pathToFileURL(join(directory,name)).href);
+          assert.equal(await clean.run('document.querySelector("#editor").hidden'),true);
+          assert.equal(await clean.run('document.querySelectorAll(".map-dot").length'),3);
+          assert.equal(await clean.run('helpers.find(n=>n.isPointLight).length'),6);
+          await clean.run('document.querySelector(".map-dot[aria-label=驗收島]").click()');
+          assert.equal(await clean.run('document.querySelector("#info-title").textContent'),'驗收島');
+          await clean.run('document.querySelector("#sail").click()');
+          assert.equal(await clean.run('document.querySelector("#sail").getAttribute("aria-pressed")'),'true');
+          assert.deepEqual(clean.network.filter(url=>/^https?:/.test(url)),[]);
+          assert.deepEqual(clean.errors,[]);
+        } finally { await clean.close(); }
+      });
+      await check(12, 'No page errors; offline rendition makes no HTTP asset requests', async () => {
+        assert.deepEqual(page.errors,[]);
+        if (mode === 'offline') assert.deepEqual(page.network.filter(url=>/^https?:/.test(url)),[]);
+      });
+    } finally {
+      await page.close();
+    }
+  }
+} finally {
+  await writeFile(join(out,'results.json'),JSON.stringify(report,null,2));
+  sockets.forEach(socket=>socket.close());
+  browserProcess.kill();
+  preview?.kill();
+}
+const failures = report.cases.filter(result=>!result.pass);
+console.log(JSON.stringify({ checks:report.cases.length, failures, evidence:out }));
+if (failures.length) process.exitCode=1;

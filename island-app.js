@@ -8,7 +8,9 @@ const storedSeed = $('island-seed').textContent.trim();
 const exported = storedSeed ? JSON.parse(storedSeed) : null;
 const lesson = exported?.lesson ?? 12;
 const bundleSource = document.currentScript?.textContent;
-const storageKey = exported?.editor ? 'leo-aiolia-lesson-' + lesson : 'leo-aiolia-islands-v1';
+const storageKey = exported
+  ? 'leo-aiolia-' + (exported.editor ? 'lesson-' + lesson : 'export-' + (exported.draftId ?? 'legacy') + ':' + location.pathname)
+  : 'leo-aiolia-islands-v1';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const assetUrl = new URL('./leo-aiolia.glb', document.baseURI).href;
 const newId = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
@@ -50,17 +52,15 @@ const initial = {
 };
 
 function restore() {
+  const valid = input => input?.world && Array.isArray(input.islands) && Array.isArray(input.floats) && Array.isArray(input.routes);
   let saved;
-  if (!exported || exported.editor) {
-    try {
-      saved = JSON.parse(localStorage.getItem(storageKey));
-    } catch (error) {
-      console.warn('無法讀取瀏覽器存檔', error);
-    }
+  try {
+    saved = JSON.parse(localStorage.getItem(storageKey));
+  } catch (error) {
+    console.warn('無法讀取瀏覽器存檔', error);
   }
-  const input = exported?.state ?? saved;
-  const valid = input?.world && Array.isArray(input.islands) && Array.isArray(input.floats) && Array.isArray(input.routes);
-  const result = structuredClone(valid ? input : initial);
+  const fallback = exported?.state ?? initial;
+  const result = structuredClone(valid(saved) ? saved : fallback);
   if (lesson < 4) Object.assign(result.world, initial.world, { waveHeight: 0, waveSpeed: 0 });
   if (lesson < 5) { result.floats = []; result.routes = []; }
   for (const island of result.islands) {
@@ -239,6 +239,21 @@ function updateTravel(now) {
     controls.enabled = !sailing;
     controls.update();
   }
+}
+
+function holdEditorCamera() {
+  if (sailing) return;
+  travel = null;
+  controls.enabled = true;
+  const position = camera.position.clone();
+  const target = controls.target.clone();
+  // Drain OrbitControls' queued movement without rendering a different camera pose.
+  controls.enableDamping = false;
+  controls.update();
+  camera.position.copy(position);
+  controls.target.copy(target);
+  controls.update();
+  controls.enableDamping = true;
 }
 
 function overview(immediate = false) {
@@ -819,6 +834,7 @@ function updateMode() {
   if (editing) {
     stopTour();
     if (sailing) { stopSailing(); overview(); }
+    else holdEditorCamera();
     renderPanel();
     updateButtons();
   }
@@ -829,6 +845,8 @@ $('mode').addEventListener('click', () => {
   editing = !editing;
   updateMode();
 });
+$('editor').addEventListener('pointerdown', holdEditorCamera);
+$('editor').addEventListener('focusin', holdEditorCamera);
 $('close-info').addEventListener('click', closeInfo);
 $('overview').addEventListener('click', () => { stopTour(); if (sailing) stopSailing(); overview(); });
 $('undo').addEventListener('click', () => history(true));
@@ -863,7 +881,7 @@ $('export').addEventListener('click', async () => {
       exported?.model || fetchAsset(assetUrl).then(response => response.blob()).then(readDataUrl),
     ]);
     const file = new DOMParser().parseFromString(originalHtml, 'text/html');
-    file.querySelector('#island-seed').textContent = JSON.stringify({ state: snapshot, model, lesson }).replaceAll('<', '\\u003c');
+    file.querySelector('#island-seed').textContent = JSON.stringify({ state: snapshot, model, lesson, draftId: newId() }).replaceAll('<', '\\u003c');
     const script = file.querySelector('#island-app');
     script.removeAttribute('src');
     script.removeAttribute('defer');
@@ -924,7 +942,7 @@ $('mode').hidden = lesson < 6;
 $('sound').hidden = lesson < 7;
 $('radar').hidden = lesson < 9;
 $('undo').hidden = $('redo').hidden = lesson < 11;
-$('save').hidden = lesson < 2 || Boolean(exported && !exported.editor);
+$('save').hidden = lesson < 2;
 $('export').hidden = lesson < 12;
 if (exported?.editor) document.title += '｜第 ' + lesson + ' 關';
 updateMode();

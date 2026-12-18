@@ -5,7 +5,8 @@
   "scripts": {
     "build": "esbuild island-app.js --bundle --minify --format=iife --outfile=island.bundle.js",
     "start": "node serve.mjs",
-    "submission": "npm run build && node make-submission.mjs"
+    "submission": "npm run build && node make-submission.mjs",
+    "verify:worksheet": "node scripts/verify-worksheet.mjs"
   },
   "dependencies": {
     "three": "0.180.0"
