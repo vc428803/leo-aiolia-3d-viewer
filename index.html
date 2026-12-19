@@ -24,6 +24,12 @@ main{flex:1;min-height:0;position:relative;display:grid;grid-template-columns:mi
 #radar{bottom:20px;left:22px;padding:8px;width:164px}.radar-label{font-size:.68rem;color:var(--muted);letter-spacing:.12em;margin:1px 5px 2px}#map{position:relative;width:100%;aspect-ratio:1;border-radius:50%;background:repeating-radial-gradient(circle,#86bace1b 0 1px,transparent 2px 23px),linear-gradient(0deg,transparent 49.7%,#acc8d229 50%,transparent 50.6%),linear-gradient(90deg,transparent 49.7%,#acc8d229 50%,transparent 50.6%),#173340}
 .map-dot{position:absolute;width:14px;height:14px;padding:0;transform:translate(-50%,-50%);border:2px solid #f6e0b6;background:#56816c;border-radius:50%;z-index:1}.map-dot:hover,.map-dot.active{background:var(--gold)}.bearing{position:absolute;left:50%;top:50%;width:2px;height:26px;background:linear-gradient(0deg,transparent,var(--gold));transform-origin:bottom;pointer-events:none}.north{position:absolute;left:50%;top:1px;transform:translateX(-50%);font-size:.65rem;color:var(--muted)}
 .info{bottom:22px;right:22px;width:min(315px,calc(100% - 44px));padding:18px}.info h2{margin:0 28px 6px 0;font-size:1.2rem}.info p{margin:0 0 14px;color:var(--muted);line-height:1.55}.info .button{display:inline-block}.dismiss{position:absolute;right:10px;top:10px;padding:3px 8px}
+.info .vocab-level{margin-bottom:8px;color:var(--gold);font-size:.82rem}.vocab-actions{display:flex;flex-wrap:wrap;gap:7px}.vocab-actions button{min-height:40px}
+.vocab-dialog{width:min(610px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:clamp(16px,4vw,28px);border:1px solid var(--edge);border-radius:16px;background:var(--panel);color:var(--ink);overflow:auto}.vocab-dialog::backdrop{background:#06131bd0}
+.vocab-dialog h2{margin:0 32px 10px 0;font-size:clamp(1.1rem,4vw,1.45rem)}.vocab-dialog p{line-height:1.55}.vocab-dialog #vocab-note,.vocab-dialog #vocab-source,.vocab-dialog details{color:var(--muted);font-size:.84rem}
+.vocab-dialog #vocab-progress{color:var(--gold);font-size:.82rem;margin-bottom:4px}.vocab-dialog #vocab-prompt{margin:0 0 14px;font-size:1.2rem;font-weight:700;overflow-wrap:anywhere}.vocab-dialog #vocab-prompt:focus{outline:none}
+.vocab-dialog #vocab-passage{padding:12px;border-radius:8px;background:#0b212c;white-space:pre-wrap}.vocab-dialog button{min-height:44px}.vocab-dialog #vocab-options{display:grid;gap:7px;margin:12px 0}.vocab-dialog #vocab-options button{text-align:left;white-space:normal}
+.vocab-dialog button[data-correct]{border-color:#79d3a5;color:#a4edc4}.vocab-dialog button[data-incorrect]{border-color:#f2958b;color:#ffbbb3}.vocab-dialog #vocab-feedback{margin-bottom:5px;color:var(--gold)}.vocab-dialog #vocab-source{margin-top:0}.vocab-dialog details{margin-top:16px}.vocab-dialog details a{color:var(--gold)}
 .help{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:1;color:#fff3dd;text-shadow:0 1px 8px #132b35;font-size:.78rem;white-space:nowrap;pointer-events:none}
 .status{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);z-index:3;padding:11px 16px;border-radius:8px;background:var(--glass);text-align:center}.notice{position:absolute;z-index:4;top:15px;left:50%;transform:translateX(-50%);background:var(--glass);padding:8px 12px;border-radius:8px;color:var(--gold);text-align:center}
 aside{width:322px;background:var(--panel);border-left:1px solid var(--edge);display:flex;flex-direction:column;min-height:0}
@@ -132,7 +138,13 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <div id="radar" class="overlay"><div class="radar-label">群島雷達</div><div id="map"><span class="north">N</span><span id="bearing" class="bearing"></span></div></div>
 <article class="overlay info" id="info" hidden>
 <button class="dismiss" id="close-info" aria-label="關閉島嶼資訊">×</button>
-<h2 id="info-title"></h2><p id="info-text"></p><a id="info-link" class="button">前往網頁</a>
+<h2 id="info-title"></h2><p id="info-text"></p>
+<p id="vocab-level" class="vocab-level" hidden></p>
+<div class="vocab-actions">
+<button id="vocab-open" class="primary" type="button" hidden>開始單字練習</button>
+<button id="vocab-gold" class="primary" type="button" hidden>多益金色證書綜合練習</button>
+<a id="info-link" class="button">前往網頁</a>
+</div>
 </article>
 <div class="help" id="help">拖曳旋轉 · 滾輪縮放 · 點選島嶼</div>
 <div class="helm" id="helm" aria-label="觸控駕船" hidden>
@@ -164,6 +176,33 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 </aside>
 <div id="notice" class="notice" role="status" hidden></div>
 </main>
+<dialog id="vocab-dialog" class="vocab-dialog" aria-labelledby="vocab-title">
+<button id="vocab-close" class="dismiss" type="button" aria-label="關閉單字練習">×</button>
+<h2 id="vocab-title"></h2>
+<p id="vocab-note" hidden>原創備考練習。答對題數僅供複習，無法換算多益分數。</p>
+<p id="vocab-progress"></p>
+<p id="vocab-prompt" tabindex="-1"></p>
+<div class="vocab-actions">
+<button id="vocab-listen" type="button" hidden>播放英語</button>
+<button id="vocab-transcript" type="button" aria-controls="vocab-passage" aria-expanded="false" hidden>顯示逐字稿</button>
+</div>
+<p id="vocab-passage" lang="en" hidden></p>
+<div id="vocab-options"></div>
+<button id="vocab-memory" type="button" hidden>記住後作答</button>
+<form id="vocab-form" hidden>
+<label>輸入英文拼寫<input id="vocab-input" lang="en" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+<button type="submit">確認答案</button>
+</form>
+<p id="vocab-feedback" role="status"></p>
+<p id="vocab-source"></p>
+<button id="vocab-next" class="primary" type="button" hidden>下一題</button>
+<button id="vocab-retry" class="primary" type="button" hidden>再練一回</button>
+<details>
+<summary>詞庫來源</summary>
+<p>台灣分級見 <a href="https://stv.naer.edu.tw/data/course_outline/pta_18518_3555074_59836.pdf#page=56" target="_blank" rel="noopener noreferrer">教育部課綱</a>、<a href="https://www.ceec.edu.tw/xmdoc?xsmsid=0K213553204833715309" target="_blank" rel="noopener noreferrer">大考中心</a>及 <a href="https://www.lttc.ntu.edu.tw/en/vocabulary" target="_blank" rel="noopener noreferrer">LTTC 全民英檢</a>。</p>
+<p><a href="https://www.newgeneralservicelist.com/new-general-service-list" target="_blank" rel="noopener noreferrer">NGSL 1.2</a> 由 Browne、Culligan、Phillips 編製，<a href="https://www.newgeneralservicelist.com/toeic-service-list" target="_blank" rel="noopener noreferrer">TSL 1.2</a> 由 Browne、Culligan 編製。本站詞庫已合併去重並改編分島，源自 NGSL／TSL 的詞表依 <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a> 提供。</p>
+</details>
+</dialog>
 <div id="onboarding" hidden>
 <div id="onboarding-spotlight" aria-hidden="true" hidden></div>
 <section id="onboarding-card" role="dialog" aria-labelledby="onboarding-title" aria-describedby="onboarding-copy">

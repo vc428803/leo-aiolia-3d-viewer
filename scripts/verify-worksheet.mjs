@@ -12,10 +12,12 @@ const sidebarOnly = argumentsList.includes('--sidebar');
 const guideOnly = argumentsList.includes('--guide');
 const onboardingOnly = argumentsList.includes('--onboarding');
 const benchmarkOnly = argumentsList.includes('--benchmark');
-const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide', '--onboarding', '--benchmark'].includes(value));
+const vocabularyOnly = argumentsList.includes('--vocabulary');
+const [address = 'https://vc428803.github.io/leo-aiolia-3d-viewer/', inputFile] = argumentsList.filter(value => !['--sidebar', '--guide', '--onboarding', '--benchmark', '--vocabulary'].includes(value));
 const sidebarCase = 'Responsive editor with portrait preview, landscape sidebar and keyboard-safe fields';
 const guideCase = 'Teacher walkthrough: twelve prompts, scene demos, mobile navigation, and isolated export';
 const onboardingCase = 'First-visit walkthrough, dismiss and replay, real targets and mobile positioning';
+const vocabularyCase = 'Dock, answer sourced vocabulary, and finish the Gold Certificate practice on mobile';
 const preview = address === '--local' ? spawn(process.execPath, ['serve.mjs','0'], { stdio: ['ignore','pipe','inherit'] }) : null;
 const publicUrl = preview ? (await once(preview.stdout,'data'))[0].toString().trim() : address;
 const submission = resolve(inputFile || 'island-submission/學號_3D動態島.html');
@@ -265,7 +267,7 @@ try {
 
     async function check(level, name, action) {
       if (level > through || (sidebarOnly && name !== sidebarCase) || (guideOnly && name !== guideCase)
-        || (onboardingOnly && name !== onboardingCase)) return;
+        || (onboardingOnly && name !== onboardingCase) || (vocabularyOnly && name !== vocabularyCase)) return;
       try {
         await action();
         report.cases.push({ mode, level, name, pass: true });
@@ -774,6 +776,54 @@ try {
         await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
         await click('#redo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount);
         await click('#undo'); assert.equal(await run('document.querySelectorAll(".map-dot").length'),islandCount+1);
+      });
+
+      await check(12, vocabularyCase, async () => {
+        await visit();
+        await click('#overview');
+        await click('.map-dot[aria-label="白羊宮"]');
+        assert.equal(await run('helpers.id("vocab-open").offsetParent'),null, 'The exercise is hidden before arrival');
+        await until('Aries practice after docking', () => run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="白羊宮" && !helpers.id("vocab-open").hidden'), 55000);
+        await click('#vocab-open');
+        assert.match(await run('helpers.id("vocab-title").textContent'),/國小入門/);
+        const term = await run('helpers.id("vocab-prompt").textContent');
+        await click('#vocab-memory');
+        if (await run('!helpers.id("vocab-form").hidden')) {
+          await statement(`h.id('vocab-input').value = ${JSON.stringify(term)}; h.id('vocab-form').requestSubmit();`);
+        } else await click('#vocab-options button');
+        assert.match(await run('helpers.id("vocab-source").textContent'),/課綱基本 1,200/);
+        await click('#vocab-next');
+        assert.match(await run('helpers.id("vocab-progress").textContent'),/^2／10/);
+        await click('#vocab-close');
+
+        await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+        try {
+          await click('.map-dot[aria-label="雙魚宮"]');
+          await until('Pisces final practice after docking', () => run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="雙魚宮" && !helpers.id("vocab-gold").hidden'), 55000);
+          await click('#vocab-gold');
+          assert.match(await run('helpers.id("vocab-title").textContent'),/多益金色證書綜合練習/);
+          assert.ok(await run('helpers.id("vocab-dialog").getBoundingClientRect().width<=innerWidth'));
+          for (let index = 1; index <= 12; index++) {
+            assert.match(await run('helpers.id("vocab-progress").textContent'), new RegExp('^'+index+'／12'));
+            if (index >= 9) {
+              assert.equal(await run('helpers.id("vocab-passage").hidden'),true);
+              await click('#vocab-transcript');
+              assert.equal(await run('helpers.id("vocab-passage").hidden'),false);
+            }
+            await click('#vocab-options button');
+            assert.match(await run('helpers.id("vocab-source").textContent'),/^詞條 /);
+            await click('#vocab-next');
+          }
+          assert.match(await run('helpers.id("vocab-prompt").textContent'),/^答對 \d+／12 題$/);
+          await page.screenshot(mode+'-vocabulary-mobile');
+          await click('#vocab-retry');
+          assert.match(await run('helpers.id("vocab-progress").textContent'),/^1／12/);
+          await click('#vocab-close');
+        } finally {
+          await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+          await page.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+        }
       });
 
       await check(12, 'Download and reopen edited standalone HTML in a new offline incognito context', async () => {

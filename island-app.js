@@ -5,6 +5,7 @@ import { guideSteps } from './island-guide.js';
 import { createOnboarding } from './island-onboarding.js';
 import { terrainFiles } from './terrain-assets.mjs';
 import { planVoyage } from './island-navigation.js';
+import { createVocabularyPractice } from './island-vocabulary.js';
 
 const $ = id => document.getElementById(id);
 const originalHtml = '<!doctype html>\n' + document.documentElement.outerHTML;
@@ -202,6 +203,12 @@ const markers = new Map();
 const dots = new Map();
 const markerLayer = new T.Group();
 world.scene.add(markerLayer);
+const vocabulary = createVocabularyPractice({
+  beforeOpen() {
+    stopTour();
+    if (sailing) stopSailing(true);
+  },
+});
 function markerHeight(island) {
   const { building } = island;
   const roofHeight = { tower: 3.8, temple: 2.85, house: 1.9, none: 0 }[building.type];
@@ -373,12 +380,14 @@ function showInfo(id) {
     $('info-link').rel = 'noopener noreferrer';
   }
   $('info').hidden = false;
+  vocabulary.show(lesson === 12 && !editing && !guide && !tour ? id : undefined, island.title || '未命名島嶼');
   dots.forEach((dot, key) => dot.classList.toggle('active', key === id));
 }
 
 function closeInfo() {
   activeInfo = null;
   $('info').hidden = true;
+  vocabulary.show(undefined);
   dots.forEach(dot => dot.classList.remove('active'));
 }
 
@@ -1019,6 +1028,7 @@ document.querySelectorAll('[data-tab]').forEach(button => button.addEventListene
 function updateMode() {
   hovered = undefined;
   $('editor').hidden = !editing;
+  if (activeInfo) showInfo(activeInfo);
   $('mode').setAttribute('aria-expanded', String(editing));
   $('mode-label').textContent = editing ? '返回訪客' : '開啟編輯器';
   if (editing) {
@@ -1408,6 +1418,7 @@ $('guide-prev').addEventListener('click', () => showGuideStep(guide.index - 1));
 $('guide-next').addEventListener('click', () => guide.index === guideSteps.length - 1 ? closeGuide() : showGuideStep(guide.index + 1));
 
 window.addEventListener('keydown', event => {
+  if ($('vocab-dialog').open) return;
   const key = event.key.toLowerCase();
   if (key === 'escape') {
     if (!sailing && onboarding?.active()) { onboarding.close(); return; }
@@ -1501,7 +1512,7 @@ function renderFrame(now) {
   previousFrame = now;
   const time = now / 1000;
   audio.update(time);
-  if (document.body.classList.contains('editor-keyboard')) return;
+  if (document.body.classList.contains('editor-keyboard') || $('vocab-dialog').open) return;
   nextTour(now);
   updateTravel(now);
   if (sailing) steer(time, dt);
