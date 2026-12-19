@@ -786,14 +786,31 @@ try {
         await until('Aries practice after docking', () => run('!helpers.id("info").hidden && helpers.id("info-title").textContent==="白羊宮" && !helpers.id("vocab-open").hidden'), 55000);
         await click('#vocab-open');
         assert.match(await run('helpers.id("vocab-title").textContent'),/國小入門/);
+        assert.match(await run('helpers.id("vocab-level").textContent'),/已練 0／300 詞/);
         const term = await run('helpers.id("vocab-prompt").textContent');
+        const answerSpelling = pass => statement(`
+          if (!h.id('vocab-form').hidden) {
+            h.id('vocab-input').value = ${JSON.stringify(pass ? term : 'incorrect test answer')};
+            h.id('vocab-form').requestSubmit();
+          } else {
+            const position = h.id('vocab-prompt').textContent.indexOf('＿');
+            const letter = ${JSON.stringify(term)}[position];
+            [...h.id('vocab-options').children].find(button => (button.textContent === letter) === ${pass}).click();
+          }
+        `);
         await click('#vocab-memory');
-        if (await run('!helpers.id("vocab-form").hidden')) {
-          await statement(`h.id('vocab-input').value = ${JSON.stringify(term)}; h.id('vocab-form').requestSubmit();`);
-        } else await click('#vocab-options button');
+        await answerSpelling(false);
+        assert.match(await run('helpers.id("vocab-level").textContent'),/已練 1／300 詞/);
+        await click('#vocab-close');
+        await click('#vocab-open');
+        assert.equal(await run('helpers.id("vocab-prompt").textContent'),term,'The missed word starts the next round');
+        await click('#vocab-memory');
+        await answerSpelling(true);
+        assert.match(await run('helpers.id("vocab-level").textContent'),/已練 1／300 詞/);
         assert.match(await run('helpers.id("vocab-source").textContent'),/課綱基本 1,200/);
         await click('#vocab-next');
         assert.match(await run('helpers.id("vocab-progress").textContent'),/^2／10/);
+        assert.notEqual(await run('helpers.id("vocab-prompt").textContent'),term);
         await click('#vocab-close');
 
         await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -811,12 +828,19 @@ try {
               await click('#vocab-transcript');
               assert.equal(await run('helpers.id("vocab-passage").hidden'),false);
             }
-            await click('#vocab-options button');
+            if (index === 1) await statement(`[...h.id('vocab-options').children].find(button => button.textContent !== 'authorization').click();`);
+            else await click('#vocab-options button');
             assert.match(await run('helpers.id("vocab-source").textContent'),/^詞條 /);
             await click('#vocab-next');
           }
           assert.match(await run('helpers.id("vocab-prompt").textContent'),/^答對 \d+／12 題$/);
+          await click('#vocab-review');
+          assert.match(await run('helpers.id("vocab-review-list").textContent'),/第 1 題.*正解　authorization.*解析　authorization 指正式許可/s);
+          const saved = await run('JSON.parse(localStorage.getItem("leo-aiolia-vocabulary-progress-v1"))');
+          assert.deepEqual(saved.islands.beacon,{[term]:1});
+          assert.equal(saved.gold.wrong[0].answer,'authorization');
           await page.screenshot(mode+'-vocabulary-mobile');
+          await click('#vocab-review-back');
           await click('#vocab-retry');
           assert.match(await run('helpers.id("vocab-progress").textContent'),/^1／12/);
           await click('#vocab-close');

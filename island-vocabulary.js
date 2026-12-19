@@ -1,5 +1,6 @@
 import words from './island-vocabulary-data.json';
 import { goldPractice } from './island-toeic.js';
+import { chooseRound, createProgress, progressKey } from './island-vocabulary-progress.js';
 
 const profiles = {
   beacon: ['國小入門', 'p'],
@@ -66,6 +67,11 @@ export function createVocabularyPractice({ beforeOpen }) {
   const dialog = $('vocab-dialog');
   const launch = $('vocab-open');
   const gold = $('vocab-gold');
+  const reviewLaunch = $('vocab-open-review');
+  const review = $('vocab-review');
+  const reviewBack = $('vocab-review-back');
+  const reviewList = $('vocab-review-list');
+  const progress = createProgress();
   const form = $('vocab-form');
   const input = $('vocab-input');
   const options = $('vocab-options');
@@ -76,11 +82,24 @@ export function createVocabularyPractice({ beforeOpen }) {
   const sound = 'speechSynthesis' in window;
   let island;
   let title;
+  let roundIsland;
+  let mistakes;
   let mode;
   let questions;
   let index;
   let correct;
   let answered;
+
+  function updateIslandProgress() {
+    const pool = pools.get(island);
+    if (pool) {
+      const results = progress.island(island);
+      const practiced = pool.filter(([term]) => results[term] === 1 || results[term] === -1).length;
+      $('vocab-level').textContent = profiles[island][0] + ' · 已練 '
+        + practiced.toLocaleString('zh-TW') + '／' + pool.length.toLocaleString('zh-TW') + ' 詞';
+    }
+    reviewLaunch.hidden = island !== 'pisces' || !progress.gold()?.wrong?.length;
+  }
 
   function grade(answer) {
     const question = questions[index];
@@ -88,6 +107,19 @@ export function createVocabularyPractice({ beforeOpen }) {
     answered = true;
     const pass = answer.trim().toLowerCase() === question.answer.toLowerCase();
     if (pass) correct++;
+    if (mode) {
+      if (!pass) {
+        const { kind, passage, prompt, explanation } = question;
+        mistakes.push({ number: index + 1, kind, passage, prompt, explanation, answer: question.answer, selected: answer });
+      }
+      if (index + 1 === questions.length) {
+        progress.saveGold(mistakes, correct);
+        updateIslandProgress();
+      }
+    } else {
+      progress.record(roundIsland, question.term, pass);
+      updateIslandProgress();
+    }
     for (const button of options.children) {
       button.disabled = true;
       if (button.textContent === question.answer) button.dataset.correct = 'true';
@@ -103,10 +135,14 @@ export function createVocabularyPractice({ beforeOpen }) {
     next.focus({ preventScroll: true });
   }
 
-  function render() {
+  function clearQuestion() {
     if (sound) speechSynthesis.cancel();
-    const question = questions[index];
     answered = false;
+    review.hidden = true;
+    reviewBack.hidden = true;
+    reviewList.hidden = true;
+    reviewList.replaceChildren();
+    $('vocab-retry').hidden = true;
     options.replaceChildren();
     form.hidden = true;
     listen.hidden = true;
@@ -117,14 +153,21 @@ export function createVocabularyPractice({ beforeOpen }) {
     next.hidden = true;
     $('vocab-feedback').textContent = '';
     $('vocab-source').textContent = '';
+  }
+
+  function render() {
+    clearQuestion();
+    $('vocab-note').hidden = !mode;
+    const question = questions[index];
     if (!question) {
       $('vocab-progress').textContent = '本回合完成';
       $('vocab-prompt').textContent = '答對 ' + correct + '／' + questions.length + ' 題';
       $('vocab-retry').hidden = false;
+      review.hidden = !mode || !mistakes.length;
+      if (mode && !mistakes.length) $('vocab-feedback').textContent = '這回合沒有錯題。';
       $('vocab-retry').focus();
       return;
     }
-    $('vocab-retry').hidden = true;
     $('vocab-progress').textContent = (index + 1) + '／' + questions.length + ' · ' + (question.kind ?? '看字拼寫');
     $('vocab-prompt').textContent = question.prompt ?? question.term;
     if (!mode) {
@@ -157,10 +200,46 @@ export function createVocabularyPractice({ beforeOpen }) {
     $('vocab-prompt').focus({ preventScroll: true });
   }
 
+  function openReview(fromRound) {
+    const saved = fromRound ? { wrong: mistakes, correct } : progress.gold();
+    if (!saved?.wrong?.length) return;
+    clearQuestion();
+    $('vocab-title').textContent = title + ' · 多益錯題回顧';
+    $('vocab-note').hidden = true;
+    $('vocab-progress').textContent = '答對 ' + saved.correct + '／' + goldPractice.length + ' 題';
+    $('vocab-prompt').textContent = saved.wrong.length + ' 道錯題';
+    reviewBack.hidden = !fromRound;
+    reviewList.hidden = false;
+    for (const item of saved.wrong) {
+      const row = document.createElement('li');
+      const detail = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = '第 ' + item.number + ' 題 · ' + item.kind;
+      detail.append(heading);
+      for (const content of [item.passage, item.prompt, '你的答案　' + item.selected,
+        '正解　' + item.answer, '解析　' + item.explanation]) {
+        const line = document.createElement('p');
+        line.textContent = content;
+        detail.append(line);
+      }
+      row.append(detail);
+      reviewList.append(row);
+    }
+    reviewList.querySelector('details').open = true;
+    if (!dialog.open) {
+      beforeOpen();
+      dialog.showModal();
+    }
+    $('vocab-prompt').focus({ preventScroll: true });
+  }
+
   function start(goldMode) {
     mode = goldMode;
+    roundIsland = island;
+    mistakes = [];
     index = correct = 0;
-    questions = mode ? goldQuestions() : shuffle(pools.get(island)).slice(0, 10).map(spellingQuestion);
+    questions = mode ? goldQuestions()
+      : chooseRound(pools.get(roundIsland), progress.island(roundIsland), shuffle).map(spellingQuestion);
     $('vocab-title').textContent = title + ' · ' + (mode ? '多益金色證書綜合練習' : profiles[island][0]);
     $('vocab-note').hidden = !mode;
     if (!dialog.open) {
@@ -172,6 +251,12 @@ export function createVocabularyPractice({ beforeOpen }) {
 
   launch.addEventListener('click', () => start(false));
   gold.addEventListener('click', () => start(true));
+  reviewLaunch.addEventListener('click', () => openReview(false));
+  review.addEventListener('click', () => openReview(true));
+  reviewBack.addEventListener('click', render);
+  window.addEventListener('storage', event => {
+    if (event.key === progressKey || event.key === null) updateIslandProgress();
+  });
   $('vocab-close').addEventListener('click', () => dialog.close());
   $('vocab-retry').addEventListener('click', () => start(mode));
   next.addEventListener('click', () => { index++; render(); });
@@ -215,7 +300,7 @@ export function createVocabularyPractice({ beforeOpen }) {
       launch.hidden = !pool?.length;
       gold.hidden = id !== 'pisces';
       $('vocab-level').hidden = !pool?.length;
-      if (pool?.length) $('vocab-level').textContent = profiles[id][0] + ' · ' + pool.length.toLocaleString('zh-TW') + ' 詞';
+      updateIslandProgress();
     },
   };
 }

@@ -29,6 +29,7 @@ main{flex:1;min-height:0;position:relative;display:grid;grid-template-columns:mi
 .vocab-dialog h2{margin:0 32px 10px 0;font-size:clamp(1.1rem,4vw,1.45rem)}.vocab-dialog p{line-height:1.55}.vocab-dialog #vocab-note,.vocab-dialog #vocab-source,.vocab-dialog details{color:var(--muted);font-size:.84rem}
 .vocab-dialog #vocab-progress{color:var(--gold);font-size:.82rem;margin-bottom:4px}.vocab-dialog #vocab-prompt{margin:0 0 14px;font-size:1.2rem;font-weight:700;overflow-wrap:anywhere}.vocab-dialog #vocab-prompt:focus{outline:none}
 .vocab-dialog #vocab-passage{padding:12px;border-radius:8px;background:#0b212c;white-space:pre-wrap}.vocab-dialog button{min-height:44px}.vocab-dialog #vocab-options{display:grid;gap:7px;margin:12px 0}.vocab-dialog #vocab-options button{text-align:left;white-space:normal}
+ #vocab-review-list{list-style:none;padding:0;margin:10px 0 16px}#vocab-review-list details{border:1px solid var(--edge);border-radius:8px;padding:10px;margin-top:8px}#vocab-review-list p{white-space:pre-wrap;overflow-wrap:anywhere}#vocab-review-list summary{cursor:pointer;color:var(--gold)}
 .vocab-dialog button[data-correct]{border-color:#79d3a5;color:#a4edc4}.vocab-dialog button[data-incorrect]{border-color:#f2958b;color:#ffbbb3}.vocab-dialog #vocab-feedback{margin-bottom:5px;color:var(--gold)}.vocab-dialog #vocab-source{margin-top:0}.vocab-dialog details{margin-top:16px}.vocab-dialog details a{color:var(--gold)}
 .help{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:1;color:#fff3dd;text-shadow:0 1px 8px #132b35;font-size:.78rem;white-space:nowrap;pointer-events:none}
 .status{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);z-index:3;padding:11px 16px;border-radius:8px;background:var(--glass);text-align:center}.notice{position:absolute;z-index:4;top:15px;left:50%;transform:translateX(-50%);background:var(--glass);padding:8px 12px;border-radius:8px;color:var(--gold);text-align:center}
@@ -143,6 +144,7 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <div class="vocab-actions">
 <button id="vocab-open" class="primary" type="button" hidden>開始單字練習</button>
 <button id="vocab-gold" class="primary" type="button" hidden>多益金色證書綜合練習</button>
+<button id="vocab-open-review" type="button" hidden>回看上回多益錯題</button>
 <a id="info-link" class="button">前往網頁</a>
 </div>
 </article>
@@ -197,6 +199,9 @@ input,select,textarea{width:100%;min-width:0;border:1px solid var(--edge);border
 <p id="vocab-source"></p>
 <button id="vocab-next" class="primary" type="button" hidden>下一題</button>
 <button id="vocab-retry" class="primary" type="button" hidden>再練一回</button>
+<button id="vocab-review" type="button" hidden>回看錯題與解析</button>
+<ol id="vocab-review-list" aria-label="多益錯題" hidden></ol>
+<button id="vocab-review-back" type="button" hidden>返回成績</button>
 <details>
 <summary>詞庫來源</summary>
 <p>台灣分級見 <a href="https://stv.naer.edu.tw/data/course_outline/pta_18518_3555074_59836.pdf#page=56" target="_blank" rel="noopener noreferrer">教育部課綱</a>、<a href="https://www.ceec.edu.tw/xmdoc?xsmsid=0K213553204833715309" target="_blank" rel="noopener noreferrer">大考中心</a>及 <a href="https://www.lttc.ntu.edu.tw/en/vocabulary" target="_blank" rel="noopener noreferrer">LTTC 全民英檢</a>。</p>
